@@ -509,11 +509,15 @@ export default function Terminal() {
               <span>Search Meridian</span>
               <kbd>Ctrl K</kbd>
             </button>
-            <i />
-            <span className="mode-chip">
-              <i className="dot" />
-              {nseView || live ? "Read only" : "Paper mode"}
-            </span>
+            {!(nseView || live) && (
+              <>
+                <i />
+                <span className="mode-chip">
+                  <i className="dot" />
+                  Paper mode
+                </span>
+              </>
+            )}
             <button
               className="iconbtn bell"
               aria-label="View notifications"
