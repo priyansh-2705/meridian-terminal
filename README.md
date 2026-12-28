@@ -6,6 +6,22 @@ A single-user, **strictly read-only** Indian equities (NSE/BSE) research, quanti
 
 ---
 
+## Screenshots
+
+### Market Overview & Live Indices
+![Meridian Market Overview](docs/screenshots/overview.png)
+
+### Intraday Opportunities (`3,260` NSE cash instruments scanned)
+![Meridian Intraday Opportunities](docs/screenshots/opportunities.png)
+
+### Duration-Bracket Swing Plans (`5–15d`, Upstox V3 verified history)
+![Meridian Swing Plans](docs/screenshots/swing-plans.png)
+
+### Automated Forward Paper Portfolio (`Momentum + NIFTY 50 > EMA50`, virtual capital)
+![Meridian Paper Portfolio](docs/screenshots/paper-trades.png)
+
+---
+
 ## Highlights
 
 - **Full NSE Cash Market Integration (Upstox V2/V3, free read-only Analytics Token)**
