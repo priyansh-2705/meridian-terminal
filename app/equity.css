@@ -1,0 +1,402 @@
+.equity-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 31%, 405px);
+  column-gap: clamp(24px, 3vw, 52px);
+  align-items: start;
+  padding: 22px 0 80px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.equity-view section,
+.eq-plot {
+  min-width: 0;
+}
+.equity-view button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  gap: 8px;
+  cursor: pointer;
+  padding: 7px;
+  font-weight: 550;
+}
+.equity-view button:hover,
+.equity-view button[aria-pressed="true"] {
+  color: var(--mint);
+}
+.equity-view button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.equity-view small,
+.equity-view p {
+  color: var(--muted);
+  font: inherit;
+  display: block;
+  font-size: 13px;
+}
+.equity-view p {
+  margin: 18px 0;
+  line-height: 1.65;
+}
+.equity-view h1,
+.equity-view h2 {
+  font-size: 23px;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+  font-weight: 620;
+  margin: 3px 0 0;
+}
+.equity-view h2 {
+  margin: 36px 0 22px;
+  font-size: 20px;
+}
+.eq-heading,
+.eq-price,
+.eq-side header,
+.plot-top,
+.plot-top > div,
+.plot-bottom,
+.eq-tabs,
+.eq-score,
+.eq-footer,
+.eq-story,
+.eq-cost > div,
+.eq-band > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.eq-heading button {
+  margin-left: auto;
+  border: 1px solid var(--line);
+  padding: 11px;
+  border-radius: 50%;
+}
+.eq-price {
+  margin: 19px 0 2px;
+  flex-wrap: wrap;
+  gap: 9px;
+  font-weight: 550;
+}
+.eq-price strong {
+  font-size: 30px;
+  letter-spacing: -0.04em;
+  font-weight: 600;
+}
+.eq-market > small,
+.eq-body > small,
+.plot-top {
+  font-size: 12px;
+  color: var(--muted);
+}
+.eq-plot {
+  position: relative;
+  margin: 16px 0;
+}
+.eq-plot.eq-full {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: #080a0b;
+  overflow: auto;
+  padding: 20px;
+  margin: 0;
+}
+.plot-top,
+.eq-score,
+.eq-footer,
+.eq-story,
+.eq-cost > div,
+.eq-band > div {
+  justify-content: space-between;
+}
+.plot-top b {
+  color: var(--text);
+  margin-left: 4px;
+}
+.plot-top > div {
+  gap: 1px;
+}
+.eq-plot button svg {
+  width: 16px;
+  height: 16px;
+}
+.eq-plot > svg {
+  display: block;
+  touch-action: pan-y;
+  cursor: crosshair;
+  user-select: none;
+  overflow: hidden;
+}
+.eq-blank {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  text-align: center;
+}
+.plot-bottom {
+  padding-top: 16px;
+  justify-content: center;
+  border-top: 1px solid var(--line);
+  gap: clamp(4px, 0.9vw, 16px);
+  flex-wrap: wrap;
+}
+.plot-bottom button {
+  font-size: 12px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  min-width: 45px;
+  height: 34px;
+  color: var(--text);
+}
+.plot-bottom button[aria-pressed="true"] {
+  background: #17342c;
+  border-color: var(--mint);
+}
+.eq-side {
+  position: sticky;
+  top: 16px;
+  grid-area: 1/2/3/3;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.eq-side header {
+  font-size: 18px;
+  letter-spacing: -0.025em;
+  font-weight: 620;
+  padding: 18px 22px 10px;
+}
+.eq-side header > svg {
+  color: var(--mint);
+}
+.eq-side header button {
+  margin-left: auto;
+}
+.eq-tabs {
+  border-bottom: 1px solid var(--line);
+  gap: clamp(18px, 3vw, 48px);
+}
+.eq-tabs button {
+  border-bottom: 3px solid transparent;
+  padding: 13px 0;
+  font-size: 15px;
+}
+.eq-tabs button[aria-pressed="true"] {
+  border-color: var(--mint);
+}
+.eq-side .eq-tabs {
+  padding: 0 22px;
+  gap: 24px;
+}
+.eq-side .eq-tabs button {
+  flex: 1;
+}
+.eq-body {
+  padding: 21px 23px;
+}
+.eq-score {
+  margin: 9px 0 21px;
+  font-size: 16px;
+}
+.eq-score span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.eq-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 22px 14px;
+  margin: 22px 0;
+}
+.eq-stats strong {
+  font-weight: 570;
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.eq-side .eq-stats {
+  grid-template-columns: 1fr 1fr;
+  font-size: 18px;
+  gap: 16px;
+}
+.eq-side .eq-stats > div:nth-child(3) strong {
+  color: var(--mint);
+}
+.eq-side .eq-stats > div:nth-child(4) strong {
+  color: var(--red);
+}
+.eq-cost {
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.eq-cost > div {
+  padding: 5px 0;
+}
+.eq-cost b {
+  font-weight: 550;
+  color: var(--text);
+}
+.eq-body .eq-warning {
+  color: #e5b975;
+}
+.eq-body button.eq-levels {
+  background: var(--mint);
+  color: #04241a;
+  border-radius: 9px;
+  padding: 12px;
+  width: 100%;
+  margin-bottom: 10px;
+}
+.eq-body button.eq-levels[aria-pressed="true"] {
+  background: #183c31;
+  color: var(--mint);
+}
+.eq-footer {
+  padding: 17px 23px;
+  border-top: 1px solid var(--line);
+  font-weight: 550;
+  font-size: 13px;
+}
+.equity-view a {
+  color: var(--mint);
+  text-decoration: none;
+}
+.eq-info {
+  margin-top: 29px;
+}
+.eq-band {
+  margin: 26px 0 32px;
+  font-weight: 580;
+}
+.eq-band span:last-child {
+  text-align: right;
+}
+.eq-band > div:last-child {
+  height: 5px;
+  background: #293031;
+  border-radius: 8px;
+  margin-top: 10px;
+  position: relative;
+}
+.eq-band i {
+  position: absolute;
+  transform: translateX(-50%);
+  top: 6px;
+  border: 6px solid transparent;
+  border-bottom: 9px solid var(--text);
+  border-top: none;
+}
+.eq-story,
+.eq-reports > div {
+  padding: 17px 0;
+  border-bottom: 1px solid var(--line);
+}
+.equity-view .eq-story {
+  color: var(--text);
+  font-size: 16px;
+}
+.eq-story:hover {
+  color: var(--mint);
+}
+.eq-story svg {
+  flex-shrink: 0;
+}
+.eq-reports > div {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr 1.25fr 0.75fr;
+  gap: 14px;
+  text-align: right;
+}
+.eq-reports > div:first-child {
+  color: var(--muted);
+}
+.eq-reports span:first-child {
+  text-align: left;
+}
+.eq-reports i {
+  display: block;
+  height: 4px;
+  border-radius: 6px;
+  margin: 6px 0 0 auto;
+}
+@media (max-height: 810px) {
+  .eq-side {
+    position: static;
+  }
+}
+@media (max-width: 930px) {
+  .equity-view {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .equity-view > * {
+    width: 100%;
+  }
+  .eq-side {
+    position: static;
+  }
+  .eq-info {
+    margin: 0;
+  }
+  .eq-plot.eq-full {
+    padding: 10px;
+  }
+  .plot-bottom {
+    gap: 4px;
+  }
+  .plot-bottom button {
+    min-width: 30px;
+    font-size: 11px;
+    padding: 5px;
+  }
+  .eq-tabs {
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .eq-tabs button {
+    font-size: 14px;
+  }
+  .eq-heading h1 {
+    font-size: 20px;
+  }
+  .eq-reports > div {
+    gap: 5px;
+    font-size: 12px;
+  }
+}
+
+.session-line {
+  display: flex;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 450;
+}
+.session-line .session-date {
+  position: absolute;
+  right: 0;
+  top: 0;
+  font-size: 10px;
+  color: var(--muted);
+  background: var(--panel);
+  padding: 0 3px;
+  border-radius: 3px;
+}
+.session-line svg.spark {
+  width: 100%;
+  display: block;
+}

@@ -1,0 +1,15 @@
+FROM node:24-bookworm-slim
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY package*.json ./
+RUN npm ci
+COPY app app
+COPY lib lib
+COPY components components
+COPY next.config.mjs postcss.config.mjs tsconfig.json ./
+ARG API_ORIGIN=http://api:8000
+ENV API_ORIGIN=$API_ORIGIN
+RUN npm run build && npm prune --omit=dev
+USER node
+EXPOSE 3000
+CMD ["node","node_modules/next/dist/bin/next","start","-H","0.0.0.0"]

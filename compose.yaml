@@ -1,0 +1,44 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: meridian
+      POSTGRES_USER: meridian
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes: [ledger:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U meridian"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server","--maxmemory","64mb","--maxmemory-policy","allkeys-lru"]
+  api:
+    build: {context: ., dockerfile: Dockerfile.api}
+    environment:
+      DATABASE_URL: postgresql+psycopg://meridian:${POSTGRES_PASSWORD}@db/meridian
+      REDIS_URL: redis://redis:6379/0
+      MERIDIAN_DAILY_SCAN: "1"
+      TERMINAL_API_TOKEN: ${TERMINAL_API_TOKEN:?Set TERMINAL_API_TOKEN in .env}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+      NEWS_FEED_URL: ${NEWS_FEED_URL:-}
+      NEWS_FEED_TOKEN: ${NEWS_FEED_TOKEN:-}
+      KITE_API_KEY: ${KITE_API_KEY:-}
+      KITE_ACCESS_TOKEN: ${KITE_ACCESS_TOKEN:-}
+      GROWW_API_KEY: ${GROWW_API_KEY:-}
+      GROWW_API_SECRET: ${GROWW_API_SECRET:-}
+      GROWW_ACCESS_TOKEN: ${GROWW_ACCESS_TOKEN:-}
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_started}
+  web:
+    build: {context: ., dockerfile: Dockerfile.web}
+    environment:
+      API_ORIGIN: http://api:8000
+      TERMINAL_API_TOKEN: ${TERMINAL_API_TOKEN}
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [api]
+volumes:
+  ledger:

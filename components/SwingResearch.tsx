@@ -1,0 +1,961 @@
+"use client";
+import IntradaySpark from "./IntradaySpark";
+import StockIcon from "./StockIcon";
+
+import { useEffect, useState, useRef } from "react";
+import {
+  ArrowUpRight,
+  ArrowDownRight,
+  ChartNoAxesCombined,
+  RefreshCw,
+  Search,
+  Sparkles,
+  ListOrdered,
+  Bookmark,
+  ChevronRight,
+  ShieldCheck,
+} from "lucide-react";
+import { api, money, num, signed } from "../lib/types";
+import { Spark } from "./visuals";
+import "./swing.css";
+
+type Report = {
+  symbol: string;
+  asof: string;
+  source: string;
+  trend: "Bullish" | "Mixed" | "Bearish";
+  pattern: string;
+  close: number;
+  change: number;
+  score: number;
+  closes: number[];
+  volume: number;
+  vwap: number | null;
+  ema20: number;
+  ema50: number;
+  atr: number;
+  rsi: number;
+  macd: number;
+  signal: number;
+  relative: number | null;
+  resistance: number;
+  support: number;
+  facts: { points: number; text: string }[];
+  concerns: string[];
+  ai: boolean;
+};
+type Assumptions = {
+  capital: number;
+  risk: number;
+  fees: number;
+  slip: number;
+  months: number;
+};
+type Results = {
+  start: string;
+  end: string;
+  net: number;
+  costs: number;
+  drawdown: number;
+  curve: number[];
+  wins: number;
+  warnings: string[];
+  trades: {
+    opened: string;
+    closed: string;
+    qty: number;
+    entry: number;
+    exit: number;
+    reason: string;
+    pnl: number;
+    signalDate: string;
+  }[];
+  events: { date: string; purpose: string }[];
+  assumptions: Assumptions;
+};
+type Interpretation = {
+  supporting: string;
+  opposing: string;
+  uncertainty: string;
+};
+const day = (date: string) =>
+  new Date(date + "T00:00:00Z").toLocaleDateString("en-GB", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+const tone = (n: number) => (n > 0 ? "pos" : n < 0 ? "neg" : "muted");
+const errorText = (e: unknown) =>
+  e instanceof Error ? e.message : "Research unavailable.";
+const initialConfig = {
+  capital: 100000,
+  risk: 1,
+  fees: 12,
+  slip: 5,
+  months: 12,
+};
+
+function Metric({
+  name,
+  value,
+  style = "",
+}: {
+  name: string;
+  value: string;
+  style?: string;
+}) {
+  return (
+    <div className="sw-stat">
+      <span>{name}</span>
+      <b className={style}>{value}</b>
+    </div>
+  );
+}
+
+function Evidence({ r }: { r: Report }) {
+  const [result, setResult] = useState<Interpretation>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  async function explain() {
+    setPending(true);
+    setError("");
+    try {
+      setResult(
+        await api<Interpretation>("nse/interpret", {
+          symbol: r.symbol,
+          asof: r.asof,
+        }),
+      );
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <>
+      <div className="sw-metrics">
+        <Metric name="RSI · 14" value={num(r.rsi)} />
+        <Metric
+          name="MACD / signal"
+          value={num(r.macd) + " / " + num(r.signal)}
+        />
+        <Metric name="EMA · 20" value={money(r.ema20)} />
+        <Metric name="EMA · 50" value={money(r.ema50)} />
+        <Metric
+          name="Session VWAP"
+          value={r.vwap === null ? "—" : money(r.vwap)}
+        />
+        <Metric name="ATR · 14" value={money(r.atr)} />
+        <Metric
+          name="Volume vs 20d"
+          value={r.relative === null ? "—" : num(r.relative) + "×"}
+          style={r.relative !== null && r.relative >= 1.5 ? "sw-amber" : ""}
+        />
+        <Metric name="Shares traded" value={num(r.volume, 0)} />
+      </div>
+      <div className="sw-facts">
+        {[true, false].map((positive) => {
+          const votes = r.facts.filter((f) => f.points > 0 === positive);
+          return (
+            <div key={String(positive)}>
+              <h3 className={positive ? "pos" : "neg"}>
+                {positive ? <ArrowUpRight /> : <ArrowDownRight />}
+                {positive ? "Bullish evidence" : "Bearish evidence"}
+              </h3>
+              {votes.map((v) => (
+                <p key={v.text}>
+                  <b className={tone(v.points)}>{signed(v.points, 0)}</b>
+                  {v.text}
+                </p>
+              ))}
+              {!votes.length && (
+                <p>
+                  No {positive ? "positive" : "negative"} votes in this window.
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="sw-cautions">
+        {r.concerns.map((c, i) => (
+          <p key={i}>{c}</p>
+        ))}
+      </div>
+      <div className="sw-ai">
+        <h3>
+          <Sparkles />
+          AI interpretation
+        </h3>
+        {result ? (
+          <>
+            <p>
+              <b>Strengths</b> {result.supporting}
+            </p>
+            <p>
+              <b>Weaknesses</b> {result.opposing}
+            </p>
+            <p>
+              <b>Uncertainty</b> {result.uncertainty}
+            </p>
+            <p>
+              Generated by the configured AI provider. Verify against the
+              computed values above.
+            </p>
+          </>
+        ) : r.ai ? (
+          <>
+            <p>
+              Sends this ticker, date and technical summary to your configured
+              AI provider (Gemini, Groq, or OpenAI) on request.
+            </p>
+            <button className="secondary" disabled={pending} onClick={explain}>
+              {pending ? "Reading evidence…" : "Explain with AI"}
+            </button>
+          </>
+        ) : (
+          <p>
+            Rule-based evidence is available above. Set GEMINI_API_KEY (free),
+            GROQ_API_KEY (free), or OPENAI_API_KEY in .env and restart to enable
+            the optional AI explanation.
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="neg">
+            {error}
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Scenario({ r }: { r: Report }) {
+  const [cfg, setCfg] = useState(initialConfig);
+  const [result, setResult] = useState<Results>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const distance = 2 * r.atr;
+  const eligible = r.score >= 50 && distance > 0 && r.close > distance;
+  const qty = eligible
+    ? Math.floor(
+        Math.min(
+          (cfg.capital * cfg.risk) / 100 / distance,
+          (cfg.capital * 0.25) / (r.close * (1 + cfg.fees / 10000)),
+          r.volume * 0.01,
+        ),
+      )
+    : 0;
+  const changed =
+    result &&
+    (Object.keys(cfg) as (keyof Assumptions)[]).some(
+      (k) => cfg[k] !== result.assumptions[k],
+    );
+  async function run() {
+    setBusy(true);
+    setError("");
+    setResult(undefined);
+    try {
+      setResult(
+        await api<Results>("nse/backtest", {
+          symbol: r.symbol,
+          asof: r.asof,
+          ...cfg,
+        }),
+      );
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="sw-sim">
+      <h3>
+        <ShieldCheck />
+        Long-only scenario
+      </h3>
+      {eligible ? (
+        <>
+          <div className="sw-metrics">
+            <Metric name="Reference close" value={money(r.close)} />
+            <Metric
+              name="Stop · −2 ATR"
+              value={money(r.close - distance)}
+              style="neg"
+            />
+            <Metric
+              name="Target · +4 ATR"
+              value={money(r.close + distance * 2)}
+              style="pos"
+            />
+            <Metric name="Model shares" value={num(qty, 0)} />
+          </div>
+          <p>
+            Illustration at the last close. Price risk {money(qty * distance)}{" "}
+            before costs and gaps. The next open may differ.
+          </p>
+        </>
+      ) : (
+        <p>
+          {r.score < 0
+            ? "The model would exit an existing long at the next open. "
+            : ""}
+          No new long setup. Entry requires a score of at least +50 and a
+          positive stop below the entry.
+        </p>
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run();
+        }}
+      >
+        <fieldset disabled={busy}>
+          {(
+            [
+              ["capital", "Capital (₹)", 1000, 100000000, 1],
+              ["risk", "Risk (%)", 0.1, 5, 0.1],
+              ["fees", "Fee (bps)", 0, 200, 0.1],
+              ["slip", "Slippage (bps)", 0, 200, 0.1],
+            ] as const
+          ).map(([k, label, min, max, step]) => (
+            <label key={k}>
+              {label}
+              <input
+                type="number"
+                name={k}
+                min={min}
+                max={max}
+                step={step}
+                required
+                value={cfg[k] || (min === 0 ? 0 : "")}
+                onChange={(e) =>
+                  setCfg({ ...cfg, [k]: Number(e.target.value) })
+                }
+              />
+            </label>
+          ))}
+          <label>
+            History
+            <select
+              value={cfg.months}
+              onChange={(e) =>
+                setCfg({ ...cfg, months: Number(e.target.value) })
+              }
+            >
+              <option value={6}>6 months</option>
+              <option value={12}>12 months</option>
+            </select>
+          </label>
+        </fieldset>
+        <p>
+          Fees and adverse slippage apply on both sides. 1 basis point (bp) is
+          0.01%. Defaults are illustrative.
+        </p>
+        <button className="primary" disabled={busy}>
+          {busy ? "Loading daily history…" : "Run NSE backtest"}
+        </button>
+      </form>
+      <details>
+        <summary>How the simulation works</summary>
+        <p>
+          Each day uses the prior 50 completed sessions. A score of +50 or more
+          enters at the next open. Size is capped at 25% of capital and 1% of
+          prior volume. One position at a time, no shorts.
+        </p>
+        <p>
+          The stop and target are 2 and 4 ATR from entry. Gaps below the stop
+          fill at the open. Target fills are capped at the target. The stop
+          takes priority when both are touched. A negative score exits at the
+          next open. Remaining positions close after 10 sessions or at test end.
+        </p>
+        <p>
+          Unadjusted price returns exclude dividends and taxes outside the fee
+          assumption. This is a single-symbol test, with no historical
+          reconstruction of the turnover list. Actual fills and losses can
+          differ.
+        </p>
+      </details>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {changed ? (
+        <p className="sw-amber">
+          Settings changed. Run the test again to update results.
+        </p>
+      ) : (
+        result && (
+          <div className="sw-results">
+            <h3>
+              {r.symbol} · {day(result.start)} – {day(result.end)}
+            </h3>
+            <div className="sw-metrics">
+              <Metric
+                name="Net return"
+                value={signed(result.net) + "%"}
+                style={tone(result.net)}
+              />
+              <Metric name="Max drawdown" value={num(result.drawdown) + "%"} />
+              <Metric name="Fees + slippage" value={money(result.costs)} />
+              <Metric
+                name="Wins / trades"
+                value={result.wins + " / " + result.trades.length}
+              />
+            </div>
+            <div className="sw-curve">
+              <Spark
+                values={[result.assumptions.capital, ...result.curve]}
+                positive={result.net >= 0}
+                fill
+              />
+            </div>
+            <p>
+              Simulated equity · {result.curve.length} sessions ·{" "}
+              {money(result.assumptions.capital)} to{" "}
+              {money(result.curve.at(-1)!)}
+            </p>
+            {result.warnings.map((w) => (
+              <p className="sw-amber" key={w}>
+                {w}
+              </p>
+            ))}
+            {result.events.length > 0 && (
+              <details>
+                <summary>Corporate events in history</summary>
+                {result.events.map((e, i) => (
+                  <p key={i}>
+                    {e.date} · {e.purpose}
+                  </p>
+                ))}
+              </details>
+            )}
+            {result.trades.length > 0 ? (
+              <div className="scroll-table">
+                <table>
+                  <thead>
+                    <tr>
+                      {[
+                        "Signal",
+                        "Entry",
+                        "Exit",
+                        "Qty",
+                        "Reason",
+                        "Net P&L",
+                      ].map((k) => (
+                        <th key={k}>{k}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.trades.map((t) => (
+                      <tr key={t.opened}>
+                        <td>{t.signalDate}</td>
+                        <td>
+                          {t.opened}
+                          <br />
+                          {money(t.entry)}
+                        </td>
+                        <td>
+                          {t.closed}
+                          <br />
+                          {money(t.exit)}
+                        </td>
+                        <td>{t.qty}</td>
+                        <td>{t.reason}</td>
+                        <td className={tone(t.pnl)}>{money(t.pnl)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p>No trades met the entry and sizing rules.</p>
+            )}
+          </div>
+        )
+      )}
+    </div>
+  );
+}
+
+function Focus({ r }: { r: Report }) {
+  const [test, setTest] = useState(false);
+  const low = Math.min(r.support, r.close),
+    high = Math.max(r.resistance, r.close);
+  return (
+    <section className="panel sw-focus">
+      <div className="panel-head">
+        <h2>
+          <StockIcon symbol={r.symbol}/>{r.symbol}
+          <span className={"sw-tag " + tone(r.trend === "Mixed" ? 0 : r.score)}>
+            {r.trend}
+          </span>
+        </h2>
+        <a
+          href={"#nse-market?symbol=" + encodeURIComponent(r.symbol)}
+          className="secondary compact"
+        >
+          Daily chart
+          <ArrowUpRight size={13} />
+        </a>
+      </div>
+      <div className="sw-summary">
+        <div>
+          <span>Close · {day(r.asof)}</span>
+          <strong>{money(r.close)}</strong>
+          <span className={tone(r.change)}>{signed(r.change)}% on the day</span>
+        </div>
+        <div className="sw-price">
+          <IntradaySpark symbol={r.symbol} fill />
+          <small>1D · 1 min</small>
+        </div>
+        <div>
+          <span>Rule score</span>
+          <strong className={tone(r.score)}>{signed(r.score, 0)}</strong>
+          <span>{r.pattern}</span>
+        </div>
+      </div>
+      <div className="sw-levels">
+        <div>
+          <span>
+            20d support <b>{money(r.support)}</b>
+          </span>
+          <span>
+            Resistance <b>{money(r.resistance)}</b>
+          </span>
+        </div>
+        <div className="sw-range">
+          <i
+            style={{
+              left:
+                (high - low ? (100 * (r.close - low)) / (high - low) : 50) +
+                "%",
+            }}
+          />
+        </div>
+      </div>
+      <div className="tabs">
+        <button className={test ? "" : "active"} onClick={() => setTest(false)}>
+          Evidence
+        </button>
+        <button className={test ? "active" : ""} onClick={() => setTest(true)}>
+          Risk &amp; backtest
+        </button>
+      </div>
+      <div hidden={test}>
+        <Evidence r={r} />
+      </div>
+      <div hidden={!test}>
+        <Scenario r={r} />
+      </div>
+    </section>
+  );
+}
+
+type Scan = { label: string; symbols?: string[]; count: number };
+type Failure = { symbol: string; error: string };
+const symbolPattern = /^[A-Z0-9][A-Z0-9&.-]{0,29}$/;
+const leaders = (count: number) => ({ label: "Turnover leaders", count });
+export default function SwingResearch({ initial }: { initial: string }) {
+  const [scan, setScan] = useState<Scan>(
+    initial
+      ? { label: "Selected ticker", symbols: [initial], count: 1 }
+      : leaders(8),
+  );
+  const [reports, setReports] = useState<Report[]>([]);
+  const [excluded, setExcluded] = useState<Failure[]>([]);
+  const [total, setTotal] = useState(scan.count);
+  const [asof, setAsof] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [inputError, setInputError] = useState("");
+  const [selected, setSelected] = useState("");
+  const [filter, setFilter] = useState("All");
+  const [desc, setDesc] = useState(true);
+  const [sort, setSort] = useState("score");
+  const [watch, setWatch] = useState<string[]>([]);
+  const focus = useRef<HTMLDivElement>(null);
+  const stop = useRef(() => {});
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem("meridian.nse.watchlist") || "[]",
+      );
+      if (Array.isArray(saved))
+        setWatch(
+          saved.filter((k) => typeof k === "string" && symbolPattern.test(k)),
+        );
+    } catch {
+      setInputError(
+        "Unable to read the local watchlist. Enter symbols manually.",
+      );
+    }
+  }, []);
+  useEffect(() => {
+    let active = true,
+      stopped = false;
+    stop.current = () => {
+      stopped = true;
+      setError("Scan stopped. Showing completed results only.");
+      setLoading(false);
+    };
+    setLoading(true);
+    setReports([]);
+    setExcluded([]);
+    setTotal(scan.count);
+    setError("");
+    setInputError("");
+    setAsof("");
+    setSelected("");
+    setFilter("All");
+    async function start() {
+      let list = scan.symbols;
+      let date = "";
+      if (!list) {
+        const leaders = await api<{ asof: string; symbols: string[] }>(
+          "nse/universe",
+        );
+        if (!active || stopped) return;
+        list = leaders.symbols.slice(0, scan.count);
+        date = leaders.asof;
+        setAsof(date);
+      }
+      const queue = [...list];
+      setTotal(queue.length);
+      async function next() {
+        while (active && !stopped && queue.length) {
+          const key = queue.shift()!;
+          try {
+            const r = await api<Report>(
+              "nse/analysis?symbol=" +
+                encodeURIComponent(key) +
+                (date ? "&asof=" + date : ""),
+            );
+            if (!active || stopped) return;
+            if (!date) {
+              date = r.asof;
+              setAsof(date);
+            }
+            if (r.asof !== date || r.symbol !== key)
+              throw new Error("Symbol or session mismatch. Refresh the scan.");
+            setReports((old) => [...old, r]);
+          } catch (e) {
+            if (!active || stopped) return;
+            const msg = errorText(e);
+            if (/limit reached|Not Found/i.test(msg)) {
+              stopped = true;
+              setError(
+                msg === "Not Found"
+                  ? "This server needs the updated NSE backend. Restart Meridian."
+                  : msg,
+              );
+              break;
+            }
+            setExcluded((old) => [...old, { symbol: key, error: msg }]);
+          }
+        }
+      }
+      await Promise.all([next(), next(), next()]);
+    }
+    const timer = setTimeout(() => {
+      start()
+        .catch((e) => {
+          if (active) setError(errorText(e));
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [scan]);
+  function custom(symbols: string[], label: string) {
+    const list = [...new Set(symbols)];
+    if (
+      !list.length ||
+      list.some((k) => !symbolPattern.test(k)) ||
+      list.length > 50
+    ) {
+      setInputError("Enter 1–50 NSE symbols separated by commas or spaces.");
+      return;
+    }
+    setScan({ label, symbols: list, count: list.length });
+  }
+  const rows = reports.filter(
+    (r) =>
+      filter === "All" ||
+      r.trend === filter ||
+      r.pattern === filter ||
+      (filter === "High volume" && (r.relative || 0) >= 1.5),
+  );
+  const value = (r: Report) =>
+    sort === "score" ? r.score : sort === "change" ? r.change : r.relative;
+  rows.sort((a, b) => {
+    const x = value(a),
+      y = value(b);
+    if (x === null || y === null)
+      return Number(x === null) - Number(y === null);
+    return (desc ? y - x : x - y) || a.symbol.localeCompare(b.symbol);
+  });
+  const current = rows.find((r) => r.symbol === selected) || rows[0];
+  const done = reports.length + excluded.length;
+  return (
+    <div className="sw-page">
+      <div className="sw-tools">
+        <a className="primary" href="#daily-plans">
+          Full NSE scan
+        </a>
+        <form
+          className="searchbox"
+          onSubmit={(e) => {
+            e.preventDefault();
+            custom(
+              String(new FormData(e.currentTarget).get("symbols"))
+                .trim()
+                .toUpperCase()
+                .split(/[\s,]+/),
+              "Custom list",
+            );
+          }}
+        >
+          <Search size={15} />
+          <input
+            required
+            maxLength={1550}
+            name="symbols"
+            aria-label="Research symbols"
+            placeholder="RELIANCE, TCS, INFY…"
+          />
+          <button className="textbtn">Analyse</button>
+        </form>
+        <select
+          aria-label="Research universe"
+          value={scan.symbols ? "custom" : String(scan.count)}
+          onChange={(e) => setScan(leaders(Number(e.target.value)))}
+        >
+          {scan.symbols && (
+            <option value="custom" disabled>
+              {scan.label}
+            </option>
+          )}
+          {[8, 20, 50].map((n) => (
+            <option key={n} value={n}>
+              Top {n} by turnover
+            </option>
+          ))}
+        </select>
+        <button
+          className="secondary"
+          disabled={!watch.length}
+          title={
+            watch.length
+              ? "Rank saved NSE symbols"
+              : "Bookmark tickers in NSE market first"
+          }
+          onClick={() => custom(watch, "Watchlist")}
+        >
+          <Bookmark size={14} />
+          Watchlist ({watch.length})
+        </button>
+        <button
+          className="secondary"
+          onClick={() => (loading ? stop.current() : setScan({ ...scan }))}
+        >
+          <RefreshCw className={loading ? "animate-spin" : ""} size={13} />
+          {loading ? "Stop scan" : "Refresh"}
+        </button>
+      </div>
+      {(error || inputError) && (
+        <p role="alert" className="error">
+          {inputError || error}
+        </p>
+      )}
+      <div className="sw-meta">
+        <span>
+          {asof ? (
+            <>
+              <i className="dot" /> Published close · {day(asof)}
+            </>
+          ) : (
+            "Waiting for a published close"
+          )}
+        </span>
+        <span role="status">
+          {scan.label} · {done}/{total} checked · {reports.length} scored ·{" "}
+          {excluded.length} excluded
+        </span>
+      </div>
+      <div className="sw-grid">
+        <div className="sw-left">
+          <section className="panel">
+            <div className="panel-head">
+              <h2>
+                <ListOrdered />
+                Shortlist
+              </h2>
+              <select
+                aria-label="Filter shortlist"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              >
+                {[
+                  "All",
+                  "Bullish",
+                  "Mixed",
+                  "Bearish",
+                  "Breakout",
+                  "Breakdown",
+                  "High volume",
+                ].map((f) => (
+                  <option key={f}>{f}</option>
+                ))}
+              </select>
+            </div>
+            <div className="sw-progress">
+              <div style={{ width: (100 * done) / total + "%" }} />
+            </div>
+            <div className="sw-row sw-labels">
+              <span>Symbol</span>
+              <span>1D</span>
+              {["change", "relative", "score"].map((k, i) => (
+                <button
+                  key={k}
+                  onClick={() => {
+                    setSort(k);
+                    setDesc(sort !== k || !desc);
+                    setSelected("");
+                  }}
+                >
+                  {["Day", "Vol", "Score"][i]}
+                  {sort === k ? (desc ? " ↓" : " ↑") : ""}
+                </button>
+              ))}
+            </div>
+            <div className="sw-list">
+              {rows.map((r) => (
+                <button
+                  key={r.symbol}
+                  className={"sw-row " + (current === r ? "sw-current" : "")}
+                  aria-pressed={current === r}
+                  onClick={() => {
+                    setSelected(r.symbol);
+                    if (window.innerWidth < 1051)
+                      focus.current?.scrollIntoView({ behavior: "smooth" });
+                  }}
+                >
+                  <span>
+                    <b><StockIcon symbol={r.symbol}/>{r.symbol}</b>
+                    <small>
+                      {r.pattern === "In range" ? r.trend : r.pattern}
+                    </small>
+                  </span>
+                  <span className="sw-mini">
+                    <IntradaySpark symbol={r.symbol} />
+                  </span>
+                  <span className={tone(r.change)}>{signed(r.change, 1)}%</span>
+                  <span className={(r.relative || 0) >= 1.5 ? "sw-amber" : ""}>
+                    {r.relative === null ? "—" : num(r.relative, 1) + "×"}
+                  </span>
+                  <b className={tone(r.score)}>{signed(r.score, 0)}</b>
+                </button>
+              ))}
+            </div>
+            {!rows.length && (
+              <p className="empty">
+                {loading
+                  ? "Checking completed sessions…"
+                  : reports.length
+                    ? "No matches for this filter."
+                    : "No eligible stocks in this scan."}
+              </p>
+            )}
+            <div className="sw-foot">
+              Volume compares the last session with the prior 20. Sorted within
+              this list only.
+            </div>
+          </section>
+          {excluded.length > 0 && (
+            <details
+              className="panel sw-note"
+              open={!reports.length && !loading}
+            >
+              <summary>{excluded.length} excluded from ranking</summary>
+              {excluded.map(({ symbol, error }) => (
+                <p key={symbol}>
+                  <a href={"#nse-market?symbol=" + encodeURIComponent(symbol)}>
+                    {symbol}
+                  </a>{" "}
+                  · {error}
+                </p>
+              ))}
+            </details>
+          )}
+          <details className="panel sw-note">
+            <summary>How the score works</summary>
+            <p>
+              Scores range from −100 to +100. They measure technical direction,
+              not the chance of a profit. Bullish starts at +50, bearish at −50.
+              The middle band is mixed.
+            </p>
+            <p>
+              Each vote can add or subtract points. Close versus EMA20 carries
+              25, EMA20 versus EMA50 carries 20, MACD versus signal carries 15
+              and RSI outside 45–55 carries 10.
+            </p>
+            <p>
+              A close outside the previous 20-session range adds or subtracts
+              20. Volume at least 1.5× its prior average adds 10 on an up day or
+              subtracts 10 on a down day. VWAP is session turnover divided by
+              volume, when available.
+            </p>
+          </details>
+          <a className="sw-more" href="#nse-market">
+            Open NSE market <ChevronRight size={14} />
+          </a>
+        </div>
+        <div
+          ref={focus}
+          className="sw-right"
+          onFocusCapture={() => {
+            if (current) setSelected(current.symbol);
+          }}
+        >
+          {current ? (
+            <Focus key={current.symbol + current.asof} r={current} />
+          ) : (
+            <section className="panel sw-placeholder">
+              <ChartNoAxesCombined />
+              <h3>
+                {loading ? "Building the shortlist" : "No stock selected"}
+              </h3>
+              <p>
+                {loading
+                  ? "Checking dates, corporate actions and daily prices."
+                  : "Try a different filter or enter another NSE symbol."}
+              </p>
+            </section>
+          )}
+        </div>
+      </div>
+      <footer>
+        <a
+          href="https://www.nseindia.in/nse-mcp"
+          target="_blank"
+          rel="noreferrer"
+        >
+          NSE Bhavcopy MCP
+        </a>
+        <span>
+          Educational research only · No live orders or personalised advice
+        </span>
+      </footer>
+    </div>
+  );
+}

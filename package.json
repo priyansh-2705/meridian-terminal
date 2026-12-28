@@ -1,0 +1,39 @@
+{
+  "name": "meridian-terminal",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/start.mjs",
+    "phone": "node scripts/start.mjs --tailscale",
+    "groww": "node scripts/start.mjs --groww",
+    "groww:token": "node scripts/start.mjs --groww --token",
+    "upstox": "node scripts/start.mjs --upstox",
+    "dev:web": "next dev --hostname 127.0.0.1",
+    "build": "next build",
+    "start": "next start",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.0",
+    "@fontsource/ibm-plex-mono": "^5.2.0",
+    "@radix-ui/react-switch": "^1.4.6",
+    "@tailwindcss/postcss": "^4.1.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lightweight-charts": "^5.1.0",
+    "lucide-react": "^0.562.0",
+    "next": "^16.1.0",
+    "react": "^19.2.1",
+    "react-dom": "^19.2.1",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.0"
+  }
+}

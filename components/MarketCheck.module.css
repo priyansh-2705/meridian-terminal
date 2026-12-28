@@ -1,0 +1,119 @@
+.wrap,
+.detail {
+  display: grid;
+  min-width: 0;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.wrap {
+  padding-bottom: 28px;
+}
+.detail,
+.comparison {
+  padding: 20px;
+}
+.controls,
+.comparison,
+.hero,
+.values {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.controls {
+  font-size: 13px;
+  color: #afbcbe;
+}
+.controls b,
+.hero b,
+.values b {
+  color: #e1eaea;
+}
+.controls input:not([type="checkbox"]),
+.controls select,
+.comparison input {
+  background: #111719;
+  color: #e7eeee;
+  border: 1px solid #384247;
+  border-radius: 7px;
+  padding: 11px 13px;
+  max-width: 100%;
+}
+.controls input[type="checkbox"] {
+  accent-color: #69e5bb;
+  vertical-align: middle;
+}
+.hero,
+.values,
+.comparison {
+  gap: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.hero > div,
+.comparison > div,
+.values > div {
+  flex: 1 1 145px;
+  display: grid;
+  gap: 5px;
+}
+.hero strong {
+  font-size: clamp(26px, 3vw, 38px);
+  letter-spacing: -1px;
+}
+.hero b,
+.comparison b,
+.values b {
+  font-family: monospace;
+  font-size: 15px;
+}
+.wrap small {
+  display: block;
+  color: #9caaac;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.values {
+  padding: 15px 0;
+  border-block: 1px solid #293134;
+}
+.values > div {
+  flex-basis: 100px;
+}
+.controls span {
+  line-height: 1.6;
+}
+.comparison {
+  background: #142722;
+  border-top: 1px solid #2a5646;
+}
+.amber {
+  color: #eabc74;
+}
+.wrap table {
+  white-space: nowrap;
+}
+.wrap a:hover {
+  color: #78efc1;
+}
+@media (max-width: 650px) {
+  .detail,
+  .comparison {
+    padding: 14px;
+  }
+  .hero > div:first-child {
+    flex-basis: 100%;
+  }
+  .hero {
+    gap: 12px;
+  }
+  .hero b {
+    font-size: 13px;
+  }
+  .controls {
+    gap: 8px;
+  }
+  .controls input:not([type="checkbox"]) {
+    width: 150px;
+  }
+}

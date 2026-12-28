@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="west" x1="0" y1="1" x2=".7" y2="0">
+      <stop stop-color="#09ba98"/><stop offset="1" stop-color="#9dffe2"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".4" y1="0" x2=".5" y2="1">
+      <stop stop-color="#13c29e"/><stop offset="1" stop-color="#035348"/>
+    </linearGradient>
+    <linearGradient id="east" x1="0" y1="1" x2=".8" y2="0">
+      <stop stop-color="#00bd99"/><stop offset=".72" stop-color="#56f2c8"/><stop offset="1" stop-color="#bdffec"/>
+    </linearGradient>
+    <linearGradient id="edge" x1=".3" y1="0" x2=".6" y2="1">
+      <stop stop-color="#006053"/><stop offset="1" stop-color="#16d6ab"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#edge)" d="M51 6Q53 6 53.6 9L63 55H49.5L44 26Z"/>
+  <path fill="url(#fold)" d="M19 16Q22 10 25.5 16L38 36 30 55 16 29Z"/>
+  <path fill="url(#west)" d="M1 55 18.8 16.4Q21.7 10.1 25.5 16L29 21.6 14.3 55Z"/>
+  <path fill="url(#east)" d="M24.08 44 47.5 8.4Q51.6 2.9 53.6 9L55.8 19.8 31.4 55H30Z"/>
+</svg>

@@ -1,0 +1,196 @@
+dialog.meridian-search {
+  position: fixed;
+  inset: 0 0 auto;
+  padding: 0;
+  margin: min(8vh, 74px) auto 0;
+  width: min(700px, calc(100vw - 30px));
+  max-width: none;
+  max-height: 88dvh;
+  background: #0d1011;
+  color: var(--text);
+  border: 1px solid #303638;
+  border-radius: 18px;
+  box-shadow: 0 20px 90px #0009;
+  overflow: hidden;
+  font: inherit;
+}
+.meridian-search::backdrop {
+  background: #030606ad;
+  backdrop-filter: blur(4px);
+}
+.ms-shell {
+  display: flex;
+  flex-direction: column;
+  max-height: min(735px, 87dvh);
+}
+.ms-shell button {
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+}
+.ms-shell button:focus-visible {
+  outline: 1px solid var(--mint);
+  outline-offset: -2px;
+}
+.ms-field,
+.ms-nav,
+.ms-rail,
+.ms-title {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.ms-field {
+  gap: 13px;
+  padding: 0 21px;
+  height: 62px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.ms-field input {
+  background: none;
+  outline: 0;
+  box-shadow: none;
+  border: 0;
+  padding: 0;
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  caret-color: var(--mint);
+}
+.ms-field .ms-esc {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 12px;
+}
+.ms-nav {
+  padding: 17px 18px 12px;
+  gap: 7px;
+}
+.ms-rail {
+  overflow: auto;
+  scrollbar-width: none;
+  gap: 8px;
+  flex: 1;
+  white-space: nowrap;
+}
+.ms-rail button {
+  font-size: 13px;
+  font-weight: 530;
+  border-radius: 20px;
+  border: 1px solid #333b3e;
+  padding: 7px 14px;
+  flex: none;
+}
+.ms-nav button:hover,
+.ms-field button:hover {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+.ms-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 9px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: #333b3e transparent;
+}
+.ms-title {
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--muted);
+  margin: 16px 13px 7px;
+}
+.ms-list button.ms-hit {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto 17px;
+  gap: 14px;
+  text-align: left;
+  border-radius: 10px;
+  padding: 11px 14px;
+  font-size: 14px;
+}
+.ms-hit .stock-mark {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  aspect-ratio: 1;
+}
+.ms-hit > svg {
+  grid-column: 4;
+  color: var(--muted);
+}
+.ms-hit[aria-selected="true"],
+.ms-hit:hover {
+  background: #192221;
+}
+.ms-hit:hover > svg,
+.ms-hit[aria-selected="true"] > svg {
+  color: var(--mint);
+}
+.ms-label b,
+.ms-hit small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 520;
+}
+.ms-hit small {
+  margin-top: 4px;
+  font-weight: 430;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ms-price {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ms-empty {
+  padding: 45px 10px;
+  text-align: center;
+  color: var(--muted);
+}
+.ms-empty button,
+.ms-list .ms-more {
+  margin: 15px auto;
+  color: var(--mint);
+  font-size: 14px;
+}
+@media (max-width: 600px) {
+  dialog.meridian-search {
+    width: calc(100vw - 14px);
+    margin: 7px auto;
+    max-height: 96dvh;
+  }
+  .ms-shell {
+    max-height: 94dvh;
+  }
+  .ms-field {
+    height: 54px;
+    padding: 0 13px;
+    gap: 8px;
+  }
+  .ms-nav {
+    padding: 13px 10px 7px;
+  }
+  .ms-list button.ms-hit {
+    padding: 10px 5px;
+    gap: 9px;
+    grid-template-columns: 34px minmax(0, 1fr) auto 15px;
+    font-size: 13px;
+  }
+  .ms-field input {
+    font-size: 15px;
+  }
+}
