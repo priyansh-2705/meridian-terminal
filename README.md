@@ -1,3 +1,5 @@
+See [Production, phone access, health and optional alerts](docs/OPERATIONS.md) for the current setup.
+
 # Meridian — Quantitative Research & Paper-Trading Terminal (NSE/BSE)
 
 A single-user, **strictly read-only** Indian equities (NSE/BSE) research, quantitative backtesting, and paper-trading terminal built with **Next.js 16**, **React**, **TypeScript**, **FastAPI**, **Python**, and **Upstox V2/V3 APIs**.

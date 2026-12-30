@@ -1,0 +1,21 @@
+{
+  "name": "Meridian Trading Terminal",
+  "short_name": "Meridian",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#080a0b",
+  "background_color": "#080a0b",
+  "icons": [
+    {
+      "src": "/meridian-192.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    },
+    {
+      "src": "/meridian-512.png",
+      "type": "image/png",
+      "sizes": "512x512"
+    }
+  ]
+}

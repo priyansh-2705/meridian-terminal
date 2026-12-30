@@ -28,6 +28,8 @@ from . import (
     upstox,
     upstox_live,
 )
+import threading
+from . import runtime, manual
 from . import intraday_targets, market_check, market_plans, paper_forward, quant_lab, swing_plans, upstox_ticks
 from .daily import daily
 from .daily import router as daily_router
@@ -38,6 +40,9 @@ from .swing import router as swing_router
 @asynccontextmanager
 async def lifespan(app):
     store.migrate()
+    stop_manual=threading.Event()
+    worker=threading.Thread(target=manual.run,args=(stop_manual,),daemon=True,name="manual-paper")
+    worker.start()
     if os.getenv("MERIDIAN_DAILY_SCAN") == "1":
         daily.start()
     if upstox_live.is_active():
@@ -46,6 +51,8 @@ async def lifespan(app):
     try:
         yield
     finally:
+        stop_manual.set()
+        worker.join(timeout=2)
         paper_forward.trader.stop()
         upstox_ticks.prices.close()
         upstox_live.live.stop()
@@ -61,6 +68,7 @@ app.include_router(market_plans.router)
 app.include_router(swing_plans.router)
 app.include_router(quant_lab.router)
 app.include_router(paper_forward.router)
+app.include_router(manual.router)
 app.include_router(intraday_targets.router)
 requests = defaultdict(deque)
 
@@ -91,7 +99,24 @@ async def guard(req: Request, call_next):
                 {"detail": "Rate limit reached. Retry in one minute."}, 429
             )
         bucket.append(now)
-    return await call_next(req)
+    started = time.monotonic()
+    code = 500
+    try:
+        response = await call_next(req)
+        code = response.status_code
+        return response
+    finally:
+        runtime.requests.append((round((time.monotonic()-started)*1000),code))
+
+
+@app.get("/upstox/stream-ticket")
+async def stream_ticket():
+    return JSONResponse(runtime.issue(),headers={"Cache-Control":"no-store"})
+
+
+@app.get("/upstox/health")
+def runtime_health():
+    return runtime.health()
 
 
 @app.exception_handler(ValueError)
@@ -789,21 +814,17 @@ def upstox_live_status():
 
 @app.websocket("/stream")
 async def stream(ws: WebSocket):
-    # Contains only a refresh token. Ledger data travels through the authenticated API.
     origin = ws.headers.get("origin")
-    if origin:
-        host = urlparse(origin).hostname or ""
-        ts_ok = False
-        if os.getenv("ALLOW_TAILSCALE") == "1" and host.startswith("100."):
-            parts = host.split(".")
-            ts_ok = (
-                len(parts) == 4
-                and parts[1].isdigit()
-                and 64 <= int(parts[1]) <= 127
-            )
-        if host not in ("localhost", "127.0.0.1") and not ts_ok:
-            await ws.close(code=1008)
-            return
+    allowed = {"localhost","127.0.0.1","::1"}
+    if os.getenv("ALLOW_TAILSCALE") == "1":
+        allowed.update(x for x in [os.getenv("TAILSCALE_IP"),os.getenv("MERIDIAN_HTTPS_HOST","").lower()] if x)
+    if origin and urlparse(origin).hostname not in allowed:
+        await ws.close(code=1008)
+        return
+    if ws.query_params.get("delta") == "1":
+        def revision():
+            return store.read().get("revision",0) + (upstox_live.live.revision if upstox_live.is_active() else 0)
+        return await runtime.delta_stream(ws,revision)
     await ws.accept()
     last = None
     heartbeat = 0.0

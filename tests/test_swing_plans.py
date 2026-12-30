@@ -76,6 +76,10 @@ def test_full_universe_stage1_and_cached_v3_enrichment():
         c = round(100.0 + i * 0.3, 2)
         bars.append(dict(time=f"{d}T00:00:00+05:30", open=c - 0.2, high=c + 2.0, low=c - 2.0, close=c, volume=1_000_000))
     day_key = NOW.date().isoformat()
+    # A genuine breakout with enough historical room for the configured stop.
+    for i,b in enumerate(bars):
+        c = 91 + i*.37 + (1 if i%3 else -1)
+        b.update(open=c-.1,close=c,high=c+.25,low=c-.25)
     sp._write_cached_bars("VERIFIED", day_key, bars)
     stale_bars = make_bars(n=100, start_price=100.0, step=0.3, spread=2.0)  # ends Oct 2026
     sp._write_cached_bars("STALEHIST", day_key, stale_bars)
@@ -147,7 +151,13 @@ def test_full_universe_stage1_and_cached_v3_enrichment():
     assert by_sym["THIN"]["reason"] is not None
 
 
-def test_swing_backtest_respects_max_days_and_fees():
+@pytest.fixture
+def fixed_exit(monkeypatch):
+    # Exercise accounting and exit precedence independently of target eligibility.
+    monkeypatch.setattr(sp,"swing_exit",lambda bars,entry,distance,*args: entry+2*distance)
+
+
+def test_swing_backtest_respects_max_days_and_fees(fixed_exit):
     base = datetime(2026, 7, 1).date()
     bars = []
     price = 100.0
@@ -206,7 +216,7 @@ def test_rvol_excludes_latest_session_and_warning_cap_prevents_100():
     assert plan["netRR"] > 0 and plan["breakevenWinRatePct"] is not None
 
 
-def test_backtest_has_no_same_day_reentry_overlap():
+def test_backtest_has_no_same_day_reentry_overlap(fixed_exit):
     base = datetime(2026, 7, 1).date()
     bars = []
     price = 100.0
@@ -232,7 +242,7 @@ def test_backtest_has_no_same_day_reentry_overlap():
     assert "profitFactor" in res and "expectancyRs" in res and "buyAndHoldPct" in res
 
 
-def test_entry_day_stop_loss_is_enforced():
+def test_entry_day_stop_loss_is_enforced(fixed_exit):
     base = datetime(2026, 7, 1).date()
     bars = []
     px = 100.0

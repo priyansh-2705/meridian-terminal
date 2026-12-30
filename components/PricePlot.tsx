@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useRef, useId } from "react";
+import { memo, useEffect, useState, useRef, useId } from "react";
 import {
   ChartCandlestick,
   ChartLine,
@@ -26,7 +26,7 @@ export type Levels = {
   pullbackHigh?: number;
 };
 export const periods = ["1D", "1W", "1M", "3M", "6M", "1Y", "3Y", "5Y", "All"];
-export function PricePlot({
+function Plot({
   bars,
   range,
   choose,
@@ -356,7 +356,10 @@ export function PricePlot({
           )}
         </svg>
       ) : (
-        <div className="eq-blank" style={{ height: h }}>
+        <div
+          className={loading ? "eq-blank skel" : "eq-blank"}
+          style={{ height: h }}
+        >
           {loading
             ? "Loading prices…"
             : "No price history for this range. Try another period."}
@@ -378,3 +381,5 @@ export function PricePlot({
     </div>
   );
 }
+
+export const PricePlot = memo(Plot);

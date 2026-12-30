@@ -1,4 +1,5 @@
 "use client";
+import {TickPrice} from "./TickPrice";
 import StockIcon from "./StockIcon";
 import { latest, usePrices } from "../lib/livePrices";
 import { useEffect, useState } from "react";
@@ -25,16 +26,6 @@ type EstCharges = {
   statutory: number;
   withBrokerage: number;
   breakevenBps: number;
-};
-type TierTargets = {
-  minutesLeft: number;
-  timeFactor: number;
-  expectedRemPct: number | null;
-  stretchRatio: number | null;
-  feasibility: string;
-  conservative: { price: number; movePct: number };
-  realistic: { price: number; movePct: number };
-  aggressive: { price: number; movePct: number };
 };
 type EmpiricalTier = {
   key: string;
@@ -73,7 +64,9 @@ type Plan = {
   value: number;
   cost: number;
   estCharges?: EstCharges;
-  targets?: TierTargets;
+  targetBasis?: string;
+  minutesLeft?: number;
+  historyAsOf?: string;
 };
 type Breadth = {
   total: number;
@@ -86,6 +79,7 @@ type Breadth = {
   regime: string;
 };
 type JournalItem = {
+  net?: number; fill?: number; quantity?: number;
   session: string;
   symbol: string;
   side: Side;
@@ -359,7 +353,7 @@ function Idea({ row, side }: { row?: Row; side: Side }) {
             <h2><a className="symbol-btn" href={"#stock?symbol="+encodeURIComponent(row.symbol)+"&mode=intraday"} onClick={e=>e.stopPropagation()}><StockIcon symbol={row.symbol} size={38}/>{row.symbol}</a></h2>
             <b>
               {tick && <span className="pos">● </span>}
-              {money(tick?.price ?? row.price)}
+              <TickPrice value={tick?.price ?? row.price}/>
             </b>
             <span className={(tick?.pct ?? row.pct!) >= 0 ? "pos" : "neg"}>
               {signed(tick?.pct ?? row.pct!)}%
@@ -432,17 +426,14 @@ function Idea({ row, side }: { row?: Row; side: Side }) {
               <>
                 {" "}
                 Estimated MIS fees {money(p.estCharges.statutory)} (statutory) /{" "}
-                {money(p.estCharges.withBrokerage)} w/ ₹20/leg brok (
+                {money(p.estCharges.withBrokerage)} including brokerage (
                 {p.estCharges.breakevenBps} bps)
               </>
             )}
           </div>
-          {p.targets && (
-            <div className={css.note} style={{ marginTop: 6 }}>
-              <b>Target tiers ({p.targets.minutesLeft}m left · {p.targets.feasibility}):</b>{" "}
-              Conservative {money(p.targets.conservative.price)} (+{p.targets.conservative.movePct}%) ·{" "}
-              <b>Realistic {money(p.targets.realistic.price)} (+{p.targets.realistic.movePct}%)</b> ·{" "}
-              Aggressive 2R {money(p.targets.aggressive.price)} (+{p.targets.aggressive.movePct}%)
+          {p.targetBasis && (
+            <div className={css.note}>
+              Target limited by {p.targetBasis.toLowerCase()} · {p.minutesLeft} min modelled · history through {p.historyAsOf}
             </div>
           )}
           <div style={{ marginTop: 8 }}>
@@ -627,7 +618,7 @@ function Shortlist({ rows, settings, sizing }: {
     const p = row.plan;
     if (!p || row.reason || seen.has(row.symbol) || (direction !== "both" && direction !== p.side)) continue;
     const reserve = Math.round((p.value + p.cost) * 100);
-    if (p.quantity < 1 || reserve > cap) continue;
+    if (p.quantity < 1 || reserve > cap || used+reserve > 100*budget.capital || risk+p.loss > .02*budget.capital) continue;
     seen.add(row.symbol);
     used += reserve;
     risk += p.loss;
@@ -662,7 +653,7 @@ function Shortlist({ rows, settings, sizing }: {
           })}</tbody>
         </table>
       </div>}
-      {picks.length < stocks && <p className={css.warning}>Only {picks.length} eligible. Unfilled slots stay in cash.</p>}
+      {picks.length < stocks && <p className={css.warning}>Only {picks.length} eligible. Unfilled slots stay in cash. Combined planned risk is capped at 2%.</p>}
       <p className={css.note}>Paper cash {money(sizing.cash ?? 0)} · Combined estimated loss at stops {money(risk)}.
         {" "}Ranked by scan quality, excluding swing holdings. Share counts respect risk, volume, costs and lot sizes.
         {" "}This list changes with each scan. No cash is reserved or orders placed.</p>
@@ -905,9 +896,9 @@ function Results({
             </div>
           )}
           <p className={css.note}>
-            {settings.stocks > 0 ? "Full scanner below · alternatives only." : "Independent paper ideas."}{" "}
+            {settings.stocks > 0 ? "Full scanner below · alternatives only." : "Experimental paper ideas."}{" "}
             Each idea risks up to {money((budget.capital * budget.risk) / 100)} with a{" "}
-            {num(budget.allocation, 2)}% position cap and {budget.cost} bps for costs.
+            {num(budget.allocation, 2)}% position cap and {budget.cost} bps minimum cost allowance.
             Sell means a simulated intraday short with a buyback. No borrowing
             or broker eligibility is assumed. Gaps and slippage can exceed
             modelled losses.
@@ -1104,7 +1095,7 @@ function Results({
                         </td>
                         <td>
                           {tick && <span className="pos">● </span>}
-                          {money(tick?.price ?? x.price)}
+                          <TickPrice value={tick?.price ?? x.price}/>
                         </td>
                         {x.plan ? (
                           <>
@@ -1175,8 +1166,9 @@ function Results({
             </p>
             <p>
               Trigger one tick beyond the range. Stop distance is the largest of
-              one third of the range, 0.5% of entry and two ticks. Target is at
-              least 2× modelled risk after the cost allowance. Shares round down
+              one third of the range, 0.5% of entry and two ticks. Targets use remaining time,
+              past ranges and nearby highs or lows. Plans require at least 1.10 reward
+              per unit of risk after estimated costs. Shares round down
               to a whole lot under the risk, capital and 0.1% volume limits.
               Never combine all these independent plans as a portfolio.
             </p>
@@ -1199,8 +1191,8 @@ function Results({
                 {r.journal.hitTarget} · Hit stop {r.journal.hitStop} ·
                 Untriggered {r.journal.untriggered}
                 {r.journal.winRate != null
-                  ? " · Win rate " + r.journal.winRate + "%"
-                  : " · Win rate withheld (<10 resolved)"}
+                  ? " · Adaptive net win rate " + r.journal.winRate + "%"
+                  : " · Adaptive win rate pending"}
               </p>
               <p>{r.journal.note}</p>
               {r.journal.recent.length > 0 && (
@@ -1216,7 +1208,7 @@ function Results({
                           "Target",
                           "Stop",
                           "Last",
-                          "Status",
+                          "Status", "Observed fill", "Net estimate",
                         ].map((h) => (
                           <th key={h}>{h}</th>
                         ))}
@@ -1235,6 +1227,8 @@ function Results({
                           <td className="neg">{money(j.stop)}</td>
                           <td>{money(j.lastPrice)}</td>
                           <td>{j.status}</td>
+                          <td>{j.fill == null ? "—" : money(j.fill)}</td>
+                          <td>{j.net == null ? "—" : money(j.net)}</td>
                         </tr>
                       ))}
                     </tbody>

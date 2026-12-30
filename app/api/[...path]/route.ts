@@ -6,12 +6,12 @@ async function proxy(
 ) {
   const host = req.headers.get("host") || "";
   const isLoopback = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host);
-  const tsMatch = host.match(/^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}(:\d+)?$/);
+  const hostname = host.toLowerCase().replace(/:\d+$/, "");
   const isTailscale =
     process.env.ALLOW_TAILSCALE === "1" &&
-    !!tsMatch &&
-    Number(tsMatch[1]) >= 64 &&
-    Number(tsMatch[1]) <= 127;
+    !!hostname &&
+    (hostname === process.env.TAILSCALE_IP ||
+      hostname === process.env.MERIDIAN_HTTPS_HOST?.toLowerCase());
   if (!isLoopback && !isTailscale)
     return NextResponse.json(
       { detail: "Local workspace access required" },

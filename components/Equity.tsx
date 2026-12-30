@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   Bookmark,
   ArrowUpRight,
@@ -7,6 +7,9 @@ import {
   RefreshCw,
   Layers,
 } from "lucide-react";
+import { instrument, chartUrl, loadMarket, cached } from "../lib/marketCache";
+import { TickPrice } from "./TickPrice";
+import { PaperActions } from "./Manual";
 import StockIcon from "./StockIcon";
 import { PricePlot, type Levels, type Candle } from "./PricePlot";
 import { intradaySettings } from "./MarketPlans";
@@ -31,6 +34,9 @@ type Profile = {
   yearly: Period[];
 };
 type Quote = {
+  floor?: number;
+  ceiling?: number;
+  average?: number;
   status: string;
   price: number;
   trade: string;
@@ -41,21 +47,13 @@ type Quote = {
   low: number;
   volume: number;
 };
-type Board = Omit<Quote, "trade"> & {
-  symbol: string;
-  trade: number;
-  previous: number;
-  average: number;
-  floor: number;
-  ceiling: number;
-};
 type Plan = Levels & {
   quantity: number;
   value: number;
   side: string;
   gain: number;
   loss: number;
-  targets?: { realistic: { price: number } };
+  targetBasis?: string;
 };
 type Idea = {
   symbol: string;
@@ -93,24 +91,40 @@ function useData<T>(url: string, body?: string, interval = 0, revision = 0) {
     if (!url) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    const share =
+      !body &&
+      (url.startsWith("/api/equity?") || url.startsWith(base + "quote?"));
+    let forced = revision > 0;
     async function run() {
+      if (document.hidden && interval) {
+        timer = setTimeout(run, 5000);
+        return;
+      }
       try {
-        const res = await fetch(url, {
-          signal: controller.signal,
-          cache: "no-store",
-          ...(body
-            ? {
-                method: "POST",
-                body,
-                headers: { "Content-Type": "application/json" },
-              }
-            : {}),
-        });
-        const json = await res.json();
-        if (!res.ok)
-          throw Error(
-            typeof json.detail === "string" ? json.detail : "Data unavailable",
-          );
+        let json;
+        if (share) {
+          json = await loadMarket<T>(url, forced);
+          forced = false;
+        } else {
+          const res = await fetch(url, {
+            signal: controller.signal,
+            cache: "no-store",
+            ...(body
+              ? {
+                  method: "POST",
+                  body,
+                  headers: { "Content-Type": "application/json" },
+                }
+              : {}),
+          });
+          json = await res.json();
+          if (!res.ok)
+            throw Error(
+              typeof json.detail === "string"
+                ? json.detail
+                : "Data unavailable",
+            );
+        }
         if (!controller.signal.aborted)
           set({ key, data: json, at: Date.now() });
       } catch (e) {
@@ -126,7 +140,9 @@ function useData<T>(url: string, body?: string, interval = 0, revision = 0) {
       clearTimeout(timer);
     };
   }, [url, key, body, interval, revision]);
-  return state.key === key ? state : { key };
+  return state.key === key
+    ? state
+    : { key, data: cached<T>(url), error: undefined, at: undefined };
 }
 const rupee = (n?: number | null) =>
   n != null && Number.isFinite(n) ? money(n) : "—";
@@ -423,65 +439,44 @@ export default function Equity({
       rev,
     ),
     q = quote.data;
-  const board = useData<{ rows: Board[] }>(
-    base + "board",
-    undefined,
-    60000,
-    rev,
-  ).data?.rows.find((r) => r.symbol === symbol);
-  const baseTime = Date.parse(q?.trade || "") || 0,
-    newer = (board?.trade || 0) * 1000 > baseTime;
-  const tick = latest(
-    feed,
-    symbol,
-    Math.max(board?.trade || 0, baseTime / 1000),
-  );
-  const ms = tick
-    ? tick.trade * 1000
-    : Math.max((board?.trade || 0) * 1000, baseTime);
-  const price =
-    tick?.price ?? (newer ? board?.price : q?.price) ?? board?.price;
-  const prev =
-    tick?.previous || (newer ? board?.previous : q?.close) || board?.previous;
+  const board = q,
+    src = q;
+  const baseTime = Date.parse(q?.trade || "") || 0;
+  const tick = latest(feed, symbol, baseTime / 1000);
+  const ms = tick ? tick.trade * 1000 : baseTime;
+  const price = tick?.price ?? q?.price;
+  const prev = tick?.previous || q?.close;
   const delta = price && prev ? price - prev : undefined;
-  const src = newer ? board : (q ?? board);
   const hi = src?.high ? Math.max(src.high, price || 0) : undefined,
     lo = src?.low ? Math.min(src.low, price || Infinity) : undefined;
   const profile = useData<Profile>(url + "profile"),
     info = profile.data;
   const news = useData<Link[]>(tab === "News" ? url + "news" : "");
-  const chart = q
-    ? "chart&key=" + encodeURIComponent(q.instrumentKey) + "&range="
-    : "";
-  const daily = useData<Candle[]>(
-    chart ? url + chart + "daily" : "",
-    undefined,
-    3600000,
-    rev,
-  );
+  const key = q?.instrumentKey || instrument(symbol);
+  const chart = (period: string) => (key ? chartUrl(symbol, key, period) : "");
+  const daily = useData<Candle[]>(chart("daily"), undefined, 3600000, rev);
   const short = ["1D", "1W", "All"].includes(range);
   const period = useData<Candle[]>(
-    chart && short ? url + chart + range : "",
+    short ? chart(range) : "",
     undefined,
     range === "All" ? 0 : 30000,
     rev,
   );
   const data = short ? period : daily;
-  const bars = series(data.data || [], range, ms, price, src?.open, hi, lo);
-  const year = series(
-    daily.data || [],
-    "1Y",
-    ms,
-    price,
-    src?.open,
-    hi,
-    lo,
-  ).filter(
-    (b) =>
-      b.time.slice(0, 10) >=
-      new Date((ms || Date.now()) + 19800000 - 363 * 86400000)
-        .toISOString()
-        .slice(0, 10),
+  const bars = useMemo(
+    () => series(data.data || [], range, ms, price, src?.open, hi, lo),
+    [data.data, range, ms, price, src?.open, hi, lo],
+  );
+  const year = useMemo(
+    () =>
+      series(daily.data || [], "1Y", ms, price, src?.open, hi, lo).filter(
+        (b) =>
+          b.time.slice(0, 10) >=
+          new Date((ms || Date.now()) + 19800000 - 363 * 86400000)
+            .toISOString()
+            .slice(0, 10),
+      ),
+    [daily.data, ms, price, src?.open, hi, lo],
   );
   const paper = useData<Paper>(base + "paper-forward", undefined, 30000, rev);
   const balance = paper.data,
@@ -499,7 +494,7 @@ export default function Equity({
     rev,
   );
   const scan = useData<{ rows: Idea[]; mode: string; expired: boolean }>(
-    day && capital > 0 ? base + "plans" : "",
+    day && capital > 0 ? base + "plans?symbol=" + code : "",
     JSON.stringify({
       capital,
       risk: intra.risk,
@@ -543,7 +538,13 @@ export default function Equity({
           </button>
         </div>
         <div className="eq-price">
-          <strong>{rupee(price)}</strong>
+          <strong>
+            {price ? (
+              <TickPrice value={price} />
+            ) : (
+              <span className="skel price-skel">—</span>
+            )}
+          </strong>
           {delta != null && prev ? (
             <span className={delta >= 0 ? "pos" : "neg"}>
               {signed(delta)} ({signed((delta * 100) / prev)}%)
@@ -609,6 +610,7 @@ export default function Equity({
             </button>
           ))}
         </div>
+        <PaperActions key={symbol} symbol={symbol} day={day} price={price} plan={plan??undefined}/>
         <div className="eq-body">
           <small>
             {preview ? "Paper preview" : "Paper scenario"} ·{" "}
@@ -616,7 +618,7 @@ export default function Equity({
           </small>
           {held && (
             <p>
-              Already held in paper trading · {held.qty} shares at{" "}
+              Held in automatic test · {held.qty} shares at{" "}
               {money(held.entry)} · Stop {money(held.stop)} · Target{" "}
               {money(held.target)}
             </p>
@@ -641,17 +643,13 @@ export default function Equity({
                     plan.entry,
                   ),
                   Shares: num(plan.quantity, 0),
-                  [day && plan.targets ? "Stretch target" : "Target"]: money(
+                  Target: money(
                     plan.target,
                   ),
                   "Stop-loss": money(plan.stop),
                 }}
               />
-              {plan.targets && (
-                <p>
-                  Time-adjusted target {money(plan.targets.realistic.price)}
-                </p>
-              )}
+              {plan.targetBasis && <p>Target limited by {plan.targetBasis.toLowerCase()}</p>}
               <div className="eq-cost">
                 <div>
                   Position value <b>{money(plan.value)}</b>

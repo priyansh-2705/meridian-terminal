@@ -7,6 +7,13 @@ from backend.market import IST
 NOW = datetime(2026, 12, 28, 10, 0, tzinfo=IST)
 
 
+@pytest.fixture(autouse=True)
+def synthetic_history(monkeypatch):
+    # Isolate ranking and journal tests from market data and the user's cache.
+    monkeypatch.setattr(plans.room,"profile",lambda *args: dict(
+        highs=[110,112,115],lows=[90,88,85],typical=.09,upper=.11,asof="2026-12-24"))
+
+
 def quote(side=1, symbol="TEST", now=NOW, **patch):
     price = 100 + side * 3
     q = dict(
@@ -169,10 +176,10 @@ def test_order_imbalance_breadth_and_conviction():
     assert breadth["advances"] == 15 and breadth["declines"] == 45
 
     out = plans.report(snapshot(bear_rows), plans.Budget(), NOW)
-    top_buy = next(r for r in out["rows"] if r.get("plan", {}).get("side") == "buy")
+    top_buy = next(r for r in out["rows"] if r["symbol"].startswith("G"))
     top_sell = next(r for r in out["rows"] if r.get("plan", {}).get("side") == "sell")
     assert top_buy["regimeAligned"] is False
-    assert top_buy["conviction"] == "Low"
+    assert top_buy["conviction"] == "Watch only" and "plan" not in top_buy
     assert top_sell["regimeAligned"] is True
     assert top_sell["qualityScore"] > top_buy["qualityScore"]
 

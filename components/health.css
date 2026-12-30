@@ -1,0 +1,75 @@
+.health-grid {
+  font-size: 14px;
+  max-height: 62dvh;
+  overflow: auto;
+  padding-right: 6px;
+}
+.health-grid div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.health-grid b {
+  font-weight: 520;
+  color: var(--text);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.health-grid h3 {
+  color: var(--mint);
+  margin: 19px 0 6px;
+  font-size: 15px;
+}
+.health-grid h3:first-child {
+  margin-top: 0;
+}
+.health-grid small {
+  display: block;
+  margin: 16px 0;
+  color: var(--muted);
+}
+.skel {
+  display: block;
+  background: linear-gradient(104deg, #171d1e 25%, #273233 45%, #171d1e 65%);
+  background-size: 250% 100%;
+  animation: shine 1.55s linear infinite;
+  border-radius: 9px;
+}
+.eq-blank.skel {
+  display: grid;
+  place-items: center;
+}
+.price-skel,
+.mini-skel {
+  color: transparent !important;
+  min-width: 110px;
+}
+.mini-skel {
+  width: 100%;
+  height: 70%;
+  min-width: 0;
+}
+@keyframes shine {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skel {
+    animation: none;
+  }
+}
+@media (max-width: 370px) {
+  .invest-head .top-actions {
+    gap: 1px;
+  }
+  .invest-head .user-mark {
+    display: none;
+  }
+}

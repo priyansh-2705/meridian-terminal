@@ -1,0 +1,267 @@
+.mt-actions {
+  padding: 16px 22px 0;
+}
+.mt-actions > div,
+.mt-modes,
+.mt-switch {
+  display: flex;
+  gap: 10px;
+}
+.mt-actions a {
+  display: block;
+  text-align: center;
+  font-size: 12px;
+  margin: 10px auto 0;
+  color: var(--muted);
+}
+.mt-actions button.mt-primary,
+.mt-ticket button.mt-primary {
+  border: 0;
+  border-radius: 9px;
+  flex: 1;
+  background: var(--mint);
+  color: #05271e;
+  font-weight: 650;
+  padding: 12px 6px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.mt-actions button.sell,
+.mt-ticket button.sell {
+  background: #ff826b;
+  color: #30110c;
+}
+.mt-actions button:disabled,
+.mt-ticket button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.mt-ticket,
+.mt-book {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+.mt-ticket .mt-primary {
+  width: 100%;
+  margin: 16px 0 8px;
+}
+.mt-ticket small,
+.mt-book small,
+.mt-ticket p,
+.mt-book p {
+  font-size: 13px;
+  display: block;
+  color: var(--muted);
+  margin: 8px 0;
+}
+.mt-ticket label,
+.mt-context,
+.mt-book header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.mt-context {
+  color: var(--mint);
+  font-size: 13px;
+  margin-top: 0;
+}
+.mt-ticket input,
+.mt-ticket select {
+  width: 48%;
+  min-width: 0;
+  color: var(--text);
+  background: #101414;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 16px;
+  text-align: right;
+}
+.mt-ticket .mt-edit,
+.mt-book button,
+.mt-switch a,
+.mt-modes button {
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 20px;
+  padding: 7px 14px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  text-decoration: none;
+}
+.mt-ticket .mt-edit {
+  color: var(--mint);
+  border: none;
+  padding: 12px 0 0;
+}
+.mt-switch {
+  margin-bottom: 24px;
+}
+.mt-switch a[aria-current],
+.mt-modes button[aria-pressed="true"] {
+  color: var(--mint);
+  background: #18332b;
+  border-color: #285147;
+}
+.mt-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+}
+.mt-ticket .mt-stats {
+  grid-template-columns: 1fr 1fr;
+}
+.mt-stats small {
+  margin: 0 0 5px;
+}
+.mt-stats strong {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.mt-book > h3 {
+  margin: 34px 0 14px;
+  font-size: 18px;
+}
+.mt-book article {
+  padding: 12px 20px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 14px;
+  margin-bottom: 12px;
+}
+.mt-symbol {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--text);
+  font-weight: 620;
+  text-decoration: none;
+}
+.mt-book button:hover,
+.mt-symbol:hover {
+  color: var(--mint);
+}
+.mt-book header > span {
+  margin-right: auto;
+  color: var(--muted);
+}
+.mt-ticket p.neg,
+.mt-book p.neg {
+  color: var(--red);
+}
+@media (max-width: 500px) {
+  .mt-book article {
+    padding: 10px 13px;
+  }
+  .mt-ticket label {
+    font-size: 13px;
+  }
+  .mt-ticket .mt-stats strong {
+    font-size: 14px;
+  }
+  .mt-book header {
+    font-size: 13px;
+  }
+  .mt-book header button {
+    padding: 6px 10px;
+  }
+}
+
+/* Keep ticket controls independent of the stock sidebar's heading styles. */
+.dialog:has(.mt-ticket) {
+  max-height: calc(100dvh - 16px);
+  width: min(460px, calc(100vw - 20px));
+  border-radius: 16px;
+}
+.dialog:has(.mt-ticket) .dialog-inner {
+  padding: 14px 18px;
+}
+.dialog:has(.mt-ticket) .dialog-head {
+  margin: 0 0 4px;
+}
+.dialog:has(.mt-ticket) .dialog-head h2 {
+  margin: 0;
+  font-size: 19px;
+}
+.mt-ticket .mt-context {
+  margin: 0 0 10px;
+}
+.mt-ticket .mt-edit {
+  padding: 7px 0 0;
+}
+.mt-ticket h3 {
+  margin: 8px 0 0;
+}
+.mt-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 12px;
+  margin-top: 10px;
+}
+.mt-ticket .mt-fields label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  font-size: 13px;
+  margin: 0;
+}
+.mt-ticket .mt-fields :is(input, select) {
+  width: 100%;
+  height: 38px;
+  padding: 5px 9px;
+  text-align: left;
+}
+.mt-ticket .mt-fields .mt-level {
+  grid-column: 1 / -1;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.mt-ticket .mt-stats {
+  margin: 12px 0 0;
+  padding: 9px 0 2px;
+  gap: 8px 12px;
+}
+.mt-ticket .mt-stats small {
+  margin: 0;
+}
+.mt-ticket p {
+  margin: 5px 0;
+  line-height: 1.35;
+}
+.mt-ticket .mt-submit {
+  position: sticky;
+  bottom: 0;
+  background: #171c1e;
+  padding: 8px 0 3px;
+}
+.mt-ticket .mt-submit .mt-primary {
+  margin: 0;
+}
+@media (max-height: 620px), (max-width: 380px) {
+  .dialog:has(.mt-ticket) .dialog-inner {
+    padding: 8px 12px;
+  }
+  .mt-ticket .mt-context {
+    margin-bottom: 6px;
+  }
+  .mt-ticket .mt-fields {
+    gap: 5px 10px;
+    margin-top: 6px;
+  }
+  .mt-ticket .mt-stats {
+    margin-top: 7px;
+    padding-top: 5px;
+  }
+  .mt-ticket p {
+    font-size: 12px;
+  }
+}

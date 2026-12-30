@@ -5,6 +5,8 @@ import { ArrowUpRight, ChevronRight, ChartNoAxesCombined, ScanLine, ChartCandles
 import { latest,usePrices } from "../lib/livePrices";
 import {money,num,signed,type Snapshot,type Quote} from "../lib/types";
 
+import {TickPrice} from "./TickPrice";
+import {loadMarket} from "../lib/marketCache";
 import StockIcon from "./StockIcon";
 type Portfolio={startingCapital:number;cash:number;openPositions:{symbol:string;qty:number;lastPrice:number}[]};
 type Props={s:Snapshot;pick:(sym:string)=>void;nav:(page:string)=>void;history:string[];edit:()=>void};
@@ -12,7 +14,7 @@ type Props={s:Snapshot;pick:(sym:string)=>void;nav:(page:string)=>void;history:s
 export function Ticker({quotes,pick}:{quotes:Quote[];pick:Props["pick"]}){
   return <div className="ticker-strip"><div>{quotes.filter(q=>q.sector==="Index").map(q=>
     <button key={q.symbol} onClick={()=>pick(q.symbol)} title={q.freshness}>
-      <strong>{q.name}</strong><span>{num(q.price)}</span><b className={q.pct>=0?"pos":"neg"}>{signed(q.change)} ({signed(q.pct)}%)</b>
+      <strong>{q.name}</strong><span><TickPrice value={q.price} plain/></span><b className={q.pct>=0?"pos":"neg"}>{signed(q.change)} ({signed(q.pct)}%)</b>
     </button>)}</div></div>
 }
 function Balance({nav}:{nav:Props["nav"]}){
@@ -85,11 +87,11 @@ export default function Explore({s,pick,nav,history,edit}:Props){
           <div className="move-toggle">{["Gainers","Losers"].map((v,i)=><button key={v} aria-pressed={rising===(i===0)} onClick={()=>{setRising(i===0);setMore(false)}}>{v}</button>)}</div>
         </div>
         <div className="movers">{movers.slice(0,more?undefined:4).map(q=>
-          <button className="quote-tile" key={q.symbol} onClick={()=>pick(q.symbol)} title={q.name+" · "+q.freshness}>
+          <button className="quote-tile" onPointerEnter={()=>{void loadMarket("/api/upstox/quote?symbol="+encodeURIComponent(q.symbol)).catch(()=>{})}} key={q.symbol} onClick={()=>pick(q.symbol)} title={q.name+" · "+q.freshness}>
             <StockIcon symbol={q.symbol} size={40}/>
             <strong>{q.name}</strong>
             <div className="mini-line"><IntradaySpark symbol={q.symbol} quote={q} fill/></div>
-            <b>{money(q.price)}</b><span className={q.pct>=0?"pos":"neg"}>{signed(q.change)} ({signed(q.pct)}%)</span>
+            <b><TickPrice value={q.price}/></b><span className={q.pct>=0?"pos":"neg"}>{signed(q.change)} ({signed(q.pct)}%)</span>
           </button>)}
         </div>
         {!movers.length&&<p className="muted">No matching stocks in the current overview.</p>}
@@ -118,7 +120,7 @@ export function Watchlist({s,pick,edit}: Pick<Props,"s"|"pick"|"edit">) {
           {s.watchlist.flatMap(k=>s.quotes.filter(q=>q.symbol===k)).map(q=><button key={q.symbol} onClick={()=>pick(q.symbol)}>
             <StockIcon symbol={q.symbol} size={34}/><strong>{q.name}</strong>
             <div className="mini-line"><IntradaySpark symbol={q.symbol} quote={q}/></div>
-            <b>{money(q.price)}</b><span className={q.pct>=0?"pos":"neg"}>{signed(q.pct)}%</span>
+            <b><TickPrice value={q.price}/></b><span className={q.pct>=0?"pos":"neg"}>{signed(q.pct)}%</span>
           </button>)}
           {saved.map(k=><button key={k} onClick={()=>location.hash="stock?symbol="+encodeURIComponent(k)}><StockIcon symbol={k} size={34}/><strong>{k}</strong><div className="mini-line"><IntradaySpark symbol={k}/></div><span>NSE · Saved on device</span><ChevronRight/></button>)}
           {!saved.length&&!s.watchlist.length&&<button onClick={edit}>Add stocks to your watchlist</button>}

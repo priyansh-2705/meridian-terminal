@@ -1,4 +1,5 @@
 "use client";
+import {TickPrice} from "./TickPrice";
 import StockIcon from "./StockIcon";
 
 import { useEffect, useState } from "react";
@@ -186,7 +187,7 @@ export function RecoveryScanner({ budget }: { budget: BudgetLike }) {
   function lastPrice(row: RecoveryCandidate) {
     const tick = latest(feed, row.symbol, null);
     return tick?.status === "Recent"
-      ? <span title={quoteTime(tick) + " IST"}>● {money(tick.price)}</span>
+      ? <span title={quoteTime(tick) + " IST"}>● <TickPrice value={tick.price}/></span>
       : <span title="Saved scan price">{money(row.price)}</span>;
   }
   const [data, setData] = useState<RecoveryReport | null>(null);
@@ -260,8 +261,8 @@ export function RecoveryScanner({ budget }: { budget: BudgetLike }) {
             value={minNetRR}
             onChange={(e) => setMinNetRR(Number(e.target.value))}
           >
-            <option value={0}>Any Net R:R</option>
-            <option value={1.0}>Min 1.0:1 Net R:R</option>
+            <option value={0}>Adaptive · min 1.25:1</option>
+
             <option value={1.5}>Min 1.5:1 Net R:R</option>
             <option value={2.0}>Min 2.0:1 Net R:R</option>
           </select>
@@ -278,7 +279,7 @@ export function RecoveryScanner({ budget }: { budget: BudgetLike }) {
         <p className={css.note}>
           Looks for established liquid stocks down <b>10%–42%</b> from their 60-day high, oversold
           (<b>RSI ≤ 40</b>), showing <b>stabilization</b> (green candle or higher close). Uses
-          separate mean-reversion target (nearer of <b>EMA20</b> or <b>1.8R</b>) and excludes stocks
+          research target (capped by EMA20, resistance and historical upside) and excludes stocks
           with suspicious &gt;22% split/bonus jumps.
         </p>
         {err && <p className="neg">{err}</p>}
@@ -354,7 +355,7 @@ export function RecoveryScanner({ budget }: { budget: BudgetLike }) {
                   <b>{selected.qty}</b>
                 </div>
                 <div>
-                  <small>Target (EMA20/1.8R)</small>
+                  <small>Adaptive target</small>
                   <b className="pos">{money(selected.target)}</b>
                 </div>
                 <div>
@@ -605,7 +606,7 @@ export function PaperForwardCard() {
                     <td><a className="symbol-btn" href={"#stock?symbol="+encodeURIComponent(p.symbol)} onClick={e=>e.stopPropagation()}><StockIcon symbol={p.symbol}/>{p.symbol}</a></td>
                     <td data-label="Shares">{p.qty}</td>
                     <td data-label="Entry">{money(p.entry)}</td>
-                    <td data-label="Last">{money(p.mark)}</td>
+                    <td data-label="Last"><TickPrice value={p.mark}/></td>
                     <td data-label="Last trade" style={{color: p.tick?.status === "Recent" ? "#71dfb3" : "#e5b975"}}>
                       {quoteTime(p.tick)}
                     </td>
@@ -645,7 +646,7 @@ export function PaperForwardCard() {
 
 export function CalibrationPanel({ budget }: { budget: BudgetLike }) {
   const [strategy, setStrategy] = useState<"momentum" | "mean_reversion">("momentum");
-  const [maxStocks, setMaxStocks] = useState(2000);
+  const [maxStocks, setMaxStocks] = useState(4000);
   const [splitView, setSplitView] = useState<"all" | "oos">("oos");
   const [niftyFilter, setNiftyFilter] = useState(false);
   const [outperformNifty, setOutperformNifty] = useState(false);
@@ -757,7 +758,7 @@ export function CalibrationPanel({ budget }: { budget: BudgetLike }) {
             max={4000}
             step={100}
             value={maxStocks}
-            onChange={(e) => setMaxStocks(Math.max(20, Math.min(4000, Number(e.target.value) || 2000)))}
+            onChange={(e) => setMaxStocks(Math.max(20, Math.min(4000, Number(e.target.value) || 4000)))}
           />
         </label>
         <button className="primary" disabled={busy} onClick={run}>
@@ -790,7 +791,7 @@ export function CalibrationPanel({ budget }: { budget: BudgetLike }) {
             value={minNetRR}
             onChange={(e) => setMinNetRR(Number(e.target.value))}
           >
-            <option value={0}>Any Net R:R</option>
+            <option value={0}>Adaptive · min 1.25:1</option>
             <option value={1.5}>Min 1.5:1 Net R:R</option>
             <option value={2.0}>Min 2.0:1 Net R:R</option>
           </select>

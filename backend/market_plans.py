@@ -4,6 +4,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_FLOOR
 import json
+import math
 import os
 from pathlib import Path
 from statistics import median
@@ -12,7 +13,7 @@ import time
 from pydantic import BaseModel, ConfigDict, Field
 from fastapi import APIRouter, HTTPException, Path as ApiPath
 
-from . import upstox
+from . import upstox, room
 from .market import IST
 from .market_check import board, market_hours, freshness
 from .daily import deadline
@@ -73,7 +74,7 @@ def units_up(n, d):
     return (n + d - 1) // d
 
 
-def size(row, side, budget):
+def size(row, side, budget, adaptive=False):
     """Integer paise throughout. Round entry, risk distance and target outwards."""
     direction = 1 if side == "buy" else -1
     tick, lot = row.get("tickPaise"), row.get("lot")
@@ -102,11 +103,10 @@ def size(row, side, budget):
     stop = entry - direction * distance
     target = entry + direction * units_up(2 * risk + cost, tick) * tick
     floor, ceiling = row.get("floor"), row.get("ceiling")
-    if min(stop, target, entry) <= 0 or not floor or not ceiling:
+    if min(stop, entry) <= 0 or not floor or not ceiling:
         return None, "Missing or invalid price bands"
-    if min(stop, target) < round(floor * 100) or max(stop, target) > round(
-        ceiling * 100
-    ):
+    edge = entry if adaptive else target
+    if min(stop, edge) < round(floor*100) or max(stop, edge) > round(ceiling*100):
         return None, "Plan outside quoted price bands"
     qty = min(
         budget.limit(budget.risk) // risk,
@@ -144,8 +144,8 @@ def estimate_mis_charges(entry: float, exit_price: float, qty: int, side: str) -
     exchange = turnover * 0.0000297
     sebi = turnover * 0.000001
     stamp = buy_val * 0.00003
-    brok_buy = min(20.0, buy_val * 0.0005)
-    brok_sell = min(20.0, sell_val * 0.0005)
+    brok_buy = min(20.0, buy_val * 0.001)
+    brok_sell = min(20.0, sell_val * 0.001)
     brokerage = brok_buy + brok_sell
     gst_stat = (exchange + sebi) * 0.18
     gst_all = (brokerage + exchange + sebi) * 0.18
@@ -298,26 +298,59 @@ def _apply_context(row: dict, breadth: dict, mode: str = "intraday", now: dateti
     row["warnings"] = warnings
     row["conviction"] = _conviction_label(row["qualityScore"], warnings, regime_aligned)
 
-    # 5. Instant remaining-time 3-tier intraday target feasibility (Conservative / Realistic / Aggressive 2R)
-    from .intraday_targets import compute_tier_targets
 
-    eval_now = now or datetime.now(IST)
-    tier_info = compute_tier_targets(
-        entry=plan["entry"],
-        stop=plan["stop"],
-        aggressive=plan["target"],
-        side=side,
-        now=eval_now,
-        tick=row.get("tick") or 0.05,
-    )
-    plan["targets"] = tier_info
-    if tier_info["feasibility"] == "Ambitious":
-        warnings.append(
-            f"Ambitious 2R target (+{tier_info['aggressive']['movePct']}%, {tier_info['minutesLeft']}m left)"
-        )
+def screen(row, quote, budget, mode, history, now):
+    """Replace the provisional breakout with a costed, executable research plan."""
+    p = row["plan"]
+    def skip(reason):
+        row.pop("plan", None)
+        row.update(reason=reason, conviction="Watch only")
+    if not history:
+        return skip("Waiting for clean daily history (60+ sessions)")
+    if row["conviction"] == "Low" or row["qualityScore"] < 65:
+        return skip("Low quality or counter-trend setup")
+    if row["warnings"] and any("Opposing" in w for w in row["warnings"]):
+        return skip("Opposing order book")
+    side = p["side"]
+    entry, stop = p["entry"], p["stop"]
+    minutes = 360 if mode=="preview" else 915-now.hour*60-now.minute
+    result = room.day_target(entry, stop, side, row["high"], row["low"], row["open"],
+                             int(quote["tickPaise"]), history, minutes,
+                             quote["ceiling" if side=="buy" else "floor"])
+    if not result:
+        return skip("Insufficient space before range or price limit")
+    target, reason = result
+    lot = int(row["lot"])
+    # The user allowance is a floor for all-in friction. Include the observed spread.
+    def amounts(qty):
+        win = estimate_mis_charges(entry, target, qty, side)
+        loss = estimate_mis_charges(entry, stop, qty, side)
+        friction = max(budget.cost/10000*entry*qty, max(win["withBrokerage"],loss["withBrokerage"])
+                       + (row.get("spread") or 0)/100*entry*qty)
+        cost = math.ceil(friction*100)/100
+        return win, cost, round(qty*abs(entry-stop)+cost,2), round(qty*abs(target-entry)-cost,2)
+    lo, hi = 0, p["quantity"]//lot
+    while lo<hi:
+        mid = (lo+hi+1)//2
+        _, cost, loss, _ = amounts(mid*lot)
+        if loss<=budget.limit(budget.risk)/100 and round(mid*lot*entry+cost,2)<=budget.limit(budget.allocation)/100:
+            lo=mid
+        else:
+            hi=mid-1
+    if not lo:
+        return skip("No lot fits after costs")
+    qty = lo*lot
+    est, cost, loss, gain = amounts(qty)
+    if loss<=0 or gain<loss*room.DAY_RR:
+        return skip("Less than 1.10 reward per unit risk after costs")
+    p.update(quantity=qty, value=round(qty*entry,2), cost=cost, estCharges=est, loss=loss, gain=gain,
+             target=target, netRR=round(gain/loss,2), breakevenWinRatePct=round(100*loss/(gain+loss),1),
+             targetBasis=reason, minutesLeft=minutes, historyAsOf=history["asof"], version=room.VERSION)
+    row["qualityScore"] = round(.9*row["qualityScore"]+5*min(2,gain/loss),2)
+    row["conviction"] = _conviction_label(row["qualityScore"],row["warnings"],row["regimeAligned"])
 
 
-def analyze(q, mode, day, now, budget):
+def analyze(q, mode, day, now, budget, adaptive=False):
     result = dict(
         symbol=q["symbol"],
         series=q["series"],
@@ -407,7 +440,7 @@ def analyze(q, mode, day, now, budget):
         spread = round(100 * (ask - bid) / price, 3)
         if ask > high or bid < low:
             return skip("Book moved beyond range")
-    plan, reason = size(q, "buy" if direction == 1 else "sell", budget)
+    plan, reason = size(q, "buy" if direction == 1 else "sell", budget, adaptive)
     if reason:
         return skip(reason)
     result.update(
@@ -477,6 +510,9 @@ def _update_journal(rows: list[dict], session_day: str, mode: str, now: datetime
                             stop=p["stop"],
                             target=p["target"],
                             score=r["score"],
+                            quantity=p["quantity"],
+                            version=p.get("version","baseline"),
+                            targetBasis=p.get("targetBasis"),
                             qualityScore=r.get("qualityScore", abs(r["score"])),
                             regime=regime,
                             status="Pending trigger",
@@ -498,6 +534,17 @@ def _update_journal(rows: list[dict], session_day: str, mode: str, now: datetime
             if item["status"] in ("Hit target", "Hit stop", "Untriggered", "Closed (15:15)"):
                 continue
             q = quotes.get(item["symbol"])
+            if item.get("version")==room.VERSION:
+                if mode=="closedEntries" and item["status"]=="Pending trigger":
+                    item["status"]="Untriggered"
+                    changed=True
+                    continue
+                ts=(q or {}).get("trade") or 0
+                if not ts or ts>now.timestamp() or freshness(ts,now)!="Recent" or ts<=item.get("lastObserved",item["loggedAt"]):
+                    continue
+                if past_square_off and ts<now.replace(hour=15,minute=15,second=0,microsecond=0).timestamp():
+                    continue
+                item["lastObserved"]=ts
             if not q:
                 if past_square_off and item["status"] == "Open":
                     item["status"] = "Closed (15:15)"
@@ -526,6 +573,13 @@ def _update_journal(rows: list[dict], session_day: str, mode: str, now: datetime
                         item["note"] = "Skipped: gapped >1% past trigger"
                         continue
                     item["status"] = "Open"
+                    if item.get("version")==room.VERSION:
+                        d=1 if buy else -1
+                        distance=d*(price-item["stop"])
+                        if distance<=0 or d*(item["target"]-price)<distance:
+                            item.update(status="Untriggered",note="Skipped: gap consumed remaining reward")
+                            continue
+                    item["fill"] = price
                     item["triggeredAt"] = int(now.timestamp())
             if item["status"] == "Open":
                 if (buy and price <= item["stop"]) or (not buy and price >= item["stop"]):
@@ -538,6 +592,17 @@ def _update_journal(rows: list[dict], session_day: str, mode: str, now: datetime
                     item["status"] = "Closed (15:15)"
                     item["resolvedAt"] = int(now.timestamp())
 
+        for item in items:
+            if item["session"]!=session_day or not item.get("fill") or "net" in item or not item.get("resolvedAt"):
+                continue
+            if item["updatedAt"]!=item["resolvedAt"]:
+                item["note"]="Missing exit quote"
+                continue
+            qty=item["quantity"]
+            gross=(item["lastPrice"]-item["fill"])*qty*(1 if item["side"]=="buy" else -1)
+            fees=estimate_mis_charges(item["fill"],item["lastPrice"],qty,item["side"])["withBrokerage"]
+            item.update(net=round(gross-fees,2),fees=fees)
+            changed=True
         if changed:
             _save_journal(items)
 
@@ -547,7 +612,8 @@ def journal_summary(session_day: str | None = None) -> dict:
         items = _load_journal()
     targets = sum(x["status"] == "Hit target" for x in items)
     stops = sum(x["status"] == "Hit stop" for x in items)
-    resolved = targets + stops
+    net_results=[x["net"] for x in items if x.get("version")==room.VERSION and x.get("net") is not None]
+    resolved = len(net_results)
     today_items = [x for x in items if session_day and x["session"] == session_day]
     return dict(
         totalLogged=len(items),
@@ -559,8 +625,8 @@ def journal_summary(session_day: str | None = None) -> dict:
         closedCutoff=sum(x["status"] == "Closed (15:15)" for x in items),
         untriggered=sum(x["status"] == "Untriggered" for x in items),
         resolved=resolved,
-        winRate=round(100 * targets / resolved, 1) if resolved >= 10 else None,
-        note="Snapshot tracking can miss brief intrabar touches. Entries close at 15:00 IST; open positions square off at 15:15 IST. Win rate shown only after 10+ resolved setups.",
+        winRate=round(100 * sum(x>0 for x in net_results) / resolved, 1) if resolved >= 10 else None,
+        note="Snapshot tracking can miss brief intrabar touches. Entries close at 15:00 IST; open positions square off at 15:15 IST. Adaptive win rate includes estimated fees and timed exits after 10 priced outcomes. Unpriced exits are excluded.",
         recent=list(reversed(items[-20:])),
     )
 
@@ -645,14 +711,17 @@ def _compute_daily_context(bars: list[dict], live_q: dict | None, now: datetime)
     )
 
 
-def report(snapshot, budget, now):
+def report(snapshot, budget, now, *, adaptive=True):
     mode, day, boundary = session(now)
     completed = snapshot.get("completed")
     stale = bool(
         completed
         and (now.timestamp() - completed > 90 or completed > now.timestamp() + 5)
     )
-    breadth = compute_breadth(snapshot["rows"]) if not stale else dict(
+    universe = snapshot["rows"]
+    if mode!="preview":
+        universe = [q for q in universe if freshness(q.get("trade"),now)=="Recent"]
+    breadth = compute_breadth(universe) if not stale else dict(
         total=0, advances=0, declines=0, unchanged=0, advanceRatio=None, aboveVwapPct=None, medianPct=None, regime="Expired"
     )
     rows = []
@@ -670,9 +739,16 @@ def report(snapshot, budget, now):
                 )
             )
         else:
-            r = analyze(q, mode, day, now, budget)
+            r = analyze(q, mode, day, now, budget, adaptive)
             _apply_context(r, breadth, mode, now)
+            if adaptive and r.get("plan"):
+                history = room.profile(r["symbol"],day.isoformat(),now.date().isoformat())
+                screen(r,q,budget,mode,history,now)
             rows.append(r)
+    missing = [r["symbol"] for r in rows if (r.get("reason") or "").startswith("Waiting for clean")]
+    if missing and adaptive and mode=="intraday" and upstox.env_token():
+        from . import swing_plans as sp
+        sp.enricher.ensure_started(upstox.env_token(),now.date().isoformat(),missing)
     rows.sort(
         key=lambda x: (
             bool(x["reason"]),
@@ -689,7 +765,7 @@ def report(snapshot, budget, now):
             side = r["plan"]["side"]
             ranks[side] += 1
             r["rank"] = ranks[side]
-    if not stale and completed:
+    if not stale and completed and adaptive:
         _update_journal(rows, day.isoformat(), mode, now, breadth["regime"])
     return dict(
         rows=rows,
@@ -712,8 +788,12 @@ def report(snapshot, budget, now):
 
 
 @router.post("/plans")
-def plans(budget: Budget):
-    return report(board.read(), budget, datetime.now(IST))
+def plans(budget: Budget, symbol: str | None = None):
+    result = report(board.read(), budget, datetime.now(IST))
+    if symbol:
+        return {**{k:result[k] for k in ("mode","expired")},
+                "rows":[r for r in result["rows"] if r["symbol"] == symbol]}
+    return result
 
 
 @router.get("/plan-context/{symbol}")

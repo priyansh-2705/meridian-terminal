@@ -91,7 +91,7 @@ def test_board_clears_rejected_batch(monkeypatch):
     monkeypatch.setattr(
         check,
         "_catalogue",
-        lambda day: ({KEY: ("RELIANCE", "EQ"), "other": ("XYZ", "EQ")}, {}),
+        lambda day: ({KEY: ("RELIANCE", "EQ"), "other": ("XYZ", "EQ")}, {}, []),
     )
 
     def fetch(token, resource, params):

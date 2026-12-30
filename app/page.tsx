@@ -35,6 +35,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { InstrumentDialog, Modal, Ticket } from "../components/Dialogs";
 import Explore, {Ticker, Watchlist} from "../components/Explore";
 import StockSearch from "../components/StockSearch";
+import {ManualPortfolio} from "../components/Manual";
 import {PaperForwardCard} from "../components/QuantLab";
 import planStyles from "../components/MarketPlans.module.css";
 import Overview from "../components/Overview";
@@ -47,6 +48,7 @@ import DailyPlans from "../components/DailyPlans";
 import { PreMarket } from "../components/PreMarket";
 import { Scanner, Strategies } from "../components/Research";
 import { Switch } from "../components/ui/switch";
+import Health from "../components/Health";
 import { Mark, Wordmark } from "../components/visuals";
 import {
   AlertsView,
@@ -97,7 +99,7 @@ const groups = [
 const pages = [
   ...groups.flatMap((g) => g.items.map((x) => String(x[0]))),
   "Connections",
-  "Paper trades",
+  "Paper trades", "Manual trades",
   "Watchlist",
 ];
 const subtitles: Record<string, string> = {
@@ -118,6 +120,7 @@ const subtitles: Record<string, string> = {
     "Authorized announcements and observations from the market replay.",
   "Strategy lab":
     "Configure rules and test them against completed replay bars.",
+  "Manual trades": "Your simulated orders, positions and results.",
   "Paper portfolio":
     "Positions, executions and notes for your simulated account.",
   "Risk management": "Configure exposure limits and paper execution controls.",
@@ -171,7 +174,7 @@ export default function Terminal() {
     live &&
     [
       "Market overview",
-      "Paper trades",
+      "Paper trades", "Manual trades",
       "Stock",
       "Swing research",
       "Daily plans",
@@ -327,7 +330,7 @@ export default function Terminal() {
     live && (page === "Stock scanner" || page === "Opportunities");
   const nseView = page==="Stock" ||
     wideScan ||
-    page === "Paper trades" ||
+    page === "Paper trades" || page==="Manual trades" ||
     page === "Swing plans" ||
     page === "Market check" ||
     page === "NSE market" ||
@@ -390,6 +393,7 @@ export default function Terminal() {
         </div>
         <nav>
           {live && <button className="nav-item" onClick={()=>nav("Explore")}><LayoutDashboard size={17}/>Explore</button>}
+          <button className="nav-item" onClick={()=>nav("Manual trades")}><Wallet size={17}/>Manual paper trades</button>
           <button className="nav-item" onClick={()=>nav("Paper trades")}><Wallet size={17}/>Automatic paper trades</button>
           {groups.map((g) => (
             <div className="navgroup" key={g.label}>
@@ -526,13 +530,14 @@ export default function Terminal() {
               <Bell />
               {s?.alerts.some((a) => a.fired) && <b />}
             </button>
+            <Health transport={transport} feed={feed} />
             <button title="Connections" className="user-mark" aria-label="Connections" onClick={()=>nav("Connections")}>P</button>
           </div>
          </div>
          <div className="invest-row invest-lower">
           <nav aria-label="Primary">
             {([["Explore","Explore"],["Intraday","Opportunities"],["Swing","Swing plans"],["Portfolio","Paper trades"],["Scanner","Stock scanner"],["Market check","Market check"]] as const).map(([label,key])=>
-              <button key={key} aria-current={(key==="Explore" ? explore : key===page)?"page":undefined} onClick={()=>nav(key)}>{label}</button>)}
+              <button key={key} aria-current={(key==="Explore" ? explore : key===page || (key==="Paper trades" && page==="Manual trades"))?"page":undefined} onClick={()=>nav(key)}>{label}</button>)}
             <button aria-current={page==="Watchlist"?"page":undefined} onClick={()=>nav("Watchlist")}>Watchlist</button>
           </nav>
           <div className="head-end">
@@ -659,7 +664,13 @@ export default function Terminal() {
               {page==="Stock" && nseTicker ? <Equity key={nseTicker+dayMode} symbol={nseTicker} dayMode={dayMode} s={s} action={action}/> : explore && s ? <>
                 <Explore s={s} pick={pick} nav={nav} history={history} edit={()=>setModal("watch")}/>
                 <footer><span>Upstox · {s.freshness} · {clock(s.asof)} IST</span><span>Paper trading only</span></footer>
-              </> : page==="Watchlist" && s ? <Watchlist s={s} pick={pick} edit={()=>setModal("watch")} /> : page === "Paper trades" ? <div className={planStyles.wrap + " swing-desk"}><PaperForwardCard/></div> : wideScan ? (
+              </> : page==="Watchlist" && s ? <Watchlist s={s} pick={pick} edit={()=>setModal("watch")} /> : (page==="Paper trades"||page==="Manual trades") ? <>
+                <nav className="mt-switch" aria-label="Paper accounts">
+                  <a href="#paper-trades" aria-current={page==="Paper trades"?"page":undefined}>Automatic test</a>
+                  <a href="#manual-trades" aria-current={page==="Manual trades"?"page":undefined}>Manual portfolio</a>
+                </nav>
+                {page==="Manual trades"?<ManualPortfolio/>:<div className={planStyles.wrap + " swing-desk"}><PaperForwardCard/></div>}
+              </> : wideScan ? (
                 <MarketPlans key={page} scanner={page === "Stock scanner"} />
               ) : page === "Swing plans" ? (
                 <SwingPlans />
@@ -676,7 +687,7 @@ export default function Terminal() {
               ) : nseView ? (
                 <NseMarket key={nseTicker} initial={nseTicker} />
               ) : !s ? (
-                <div className="panel empty prominent">
+                <div className={"panel empty prominent"+(err?"":" skel")}>
                   <Activity />
                   <h3>{err ? "Waiting for the API" : "Loading workspace…"}</h3>
                 </div>

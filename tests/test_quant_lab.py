@@ -59,7 +59,7 @@ def test_cross_stock_calibration_and_jump_exclusion(fake_cache):
     jumped[100]["open"] = jumped[100]["close"]
     _write_series(fake_cache, day, "SPLITBAD", jumped)
 
-    req = ql.QuantRequest(strategy="momentum", bracket="swing", capital=210000, risk=1.0, allocation=15)
+    req = ql.QuantRequest(strategy="momentum", bracket="swing", capital=210000, risk=1.0, allocation=15, adaptive=False)
     rep = ql.run_calibration(req)
     assert rep["stocksTested"] == 2 and rep["stocksSkipped"] == 1
     assert rep["overall"]["trades"] == rep["inSample"]["trades"] + rep["outOfSample"]["trades"]
@@ -74,7 +74,11 @@ def test_cross_stock_calibration_and_jump_exclusion(fake_cache):
 
 def test_recovery_scanner_finds_oversold_stabilizing_stock(fake_cache):
     day = "2026-12-28"
-    _write_series(fake_cache, day, "RECOVER", _oscillating_bars(n=180, start=200, drift=0.35, drop_tail=True))
+    # Preserve the pullback but provide a history of meaningful rallies.
+    bars = _oscillating_bars(n=180, start=200, drift=0.35, drop_tail=True)
+    for b in bars[:120:8]:
+        b["high"] += 22
+    _write_series(fake_cache, day, "RECOVER", bars)
     _write_series(fake_cache, day, "UPTREND", _oscillating_bars(n=180, start=100, drift=0.6, drop_tail=False))
 
     req = ql.QuantRequest(strategy="mean_reversion", bracket="swing", capital=210000, risk=1.0, allocation=15)
@@ -117,8 +121,8 @@ def test_experiments_and_symbol_events_rss(fake_cache, monkeypatch):
     _write_series(fake_cache, day, "STK02", _oscillating_bars(n=180, start=120, drift=0.5))
     req = ql.QuantRequest(strategy="momentum", bracket="swing", capital=210000, risk=1.0, allocation=15)
     exp = ql.run_experiments(req)
-    assert len(exp["experiments"]) == 6
-    assert exp["experiments"][0]["name"] == "Baseline (current rules)"
+    assert len(exp["experiments"]) == 7
+    assert [x["name"] for x in exp["experiments"][:2]] == ["Original targets", "Adaptive targets"]
 
     class FakeResp:
         content = b"""<rss><channel><item>

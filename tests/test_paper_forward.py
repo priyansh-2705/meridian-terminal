@@ -17,7 +17,7 @@ def isolated_pf(tmp_path, monkeypatch):
 def _write_nifty(root, day, bull=True):
     d = root / "index_candles" / day
     d.mkdir(parents=True, exist_ok=True)
-    base = datetime(2026, 10, 1).date()
+    base = datetime(2026, 12, 24).date() - timedelta(days=69)
     bars = []
     for i in range(70):
         px = 24000.0 + i * (15.0 if bull else -15.0)
@@ -37,7 +37,7 @@ def _write_nifty(root, day, bull=True):
 def _write_stock(root, day, sym):
     d = root / "daily_candles" / day
     d.mkdir(parents=True, exist_ok=True)
-    base = datetime(2026, 9, 1).date()
+    base = datetime(2026, 12, 24).date() - timedelta(days=99)
     bars = []
     px = 200.0
     for i in range(100):
@@ -60,7 +60,7 @@ def test_stays_in_cash_when_nifty_below_ema50(isolated_pf):
     now = datetime(2026, 12, 28, 10, 0, tzinfo=IST)  # Monday live hours
     _write_nifty(isolated_pf, "2026-12-28", bull=False)
     px = _write_stock(isolated_pf, "2026-12-28", "ALPHA")
-    st = pf.evaluate_step(now=now, quote_map={"ALPHA": {"symbol": "ALPHA", "series": "EQ", "price": px, "low": px - 1, "high": px + 1}})
+    st = pf.evaluate_step(now=now, quote_map={"ALPHA": {"symbol": "ALPHA", "series": "EQ", "trade": int(now.timestamp()), "price": px, "low": px - 1, "high": px + 1}})
     assert st["openPositions"] == []
     assert st["cash"] == pf.DEFAULT_CAPITAL
     assert st["lastEntryDay"] == "2026-12-28"
@@ -70,7 +70,7 @@ def test_enters_once_per_day_and_exits_on_stop(isolated_pf):
     now = datetime(2026, 12, 28, 10, 0, tzinfo=IST)
     _write_nifty(isolated_pf, "2026-12-28", bull=True)
     px = _write_stock(isolated_pf, "2026-12-28", "BETA")
-    q_map = {"BETA": {"symbol": "BETA", "series": "EQ", "price": px, "low": px - 0.5, "high": px + 0.5}}
+    q_map = {"BETA": {"symbol": "BETA", "series": "EQ", "trade": int(now.timestamp()), "price": px, "low": px - 0.5, "high": px + 0.5}}
     st1 = pf.evaluate_step(now=now, quote_map=q_map)
     assert len(st1["openPositions"]) == 1
     assert st1["cash"] < pf.DEFAULT_CAPITAL
@@ -84,9 +84,31 @@ def test_enters_once_per_day_and_exits_on_stop(isolated_pf):
     stop = st1["openPositions"][0]["stop"]
     st3 = pf.evaluate_step(
         now=now + timedelta(hours=1),
-        quote_map={"BETA": {"symbol": "BETA", "series": "EQ", "price": stop - 0.5, "low": stop - 1.0, "high": stop + 0.2}},
+        quote_map={"BETA": {"symbol": "BETA", "series": "EQ", "trade": int((now+timedelta(hours=1)).timestamp()), "price": stop - 0.5, "low": stop - 1.0, "high": stop + 0.2}},
     )
     assert st3["openPositions"] == []
     assert len(st3["closedTrades"]) == 1
     assert st3["closedTrades"][0]["reason"] == "Stop"
     assert st3["closedTrades"][0]["pnl"] < 0
+
+
+def test_no_phantom_exits(isolated_pf):
+    now = datetime(2026, 12, 28, 10, tzinfo=IST)
+    _write_nifty(isolated_pf, "2026-12-28")
+    px = _write_stock(isolated_pf, "2026-12-28", "BETA")
+    row = dict(price=px, series="EQ", trade=now.timestamp(), low=1, high=9999)
+    quotes = {"BETA":row}
+    assert len(pf.evaluate_step(now,quotes)["openPositions"])==1
+    row["trade"] += 30
+    assert len(pf.evaluate_step(now+timedelta(seconds=30),quotes)["openPositions"])==1
+    row["price"]=1
+    assert not pf.evaluate_step(now+timedelta(minutes=2),quotes)["closedTrades"]
+    assert not pf.evaluate_step(now+timedelta(days=28,hours=10),{})["closedTrades"]
+    assert not pf.evaluate_step(now+timedelta(days=28),{})["closedTrades"]
+
+
+def test_preserve_corrupt_state(isolated_pf):
+    pf.STATE_PATH.write_text("invalid")
+    with pytest.raises(ValueError):
+        pf.evaluate_step(quote_map={})
+    assert pf.STATE_PATH.read_text()=="invalid"

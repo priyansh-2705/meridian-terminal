@@ -1,4 +1,5 @@
 "use client";
+import {TickPrice} from "./TickPrice";
 import StockIcon from "./StockIcon";
 
 import { useEffect, useState } from "react";
@@ -44,6 +45,7 @@ type Plan = {
   netRR?: number;
   breakevenWinRatePct?: number | null;
   targetMovePct?: number;
+  targetBasis?: string;
   expectedMovePct?: number;
   targetFeasible?: boolean;
   breakoutTrigger?: number;
@@ -198,7 +200,7 @@ function SwingPrice({ row, detail = false }: { row: Row; detail?: boolean }) {
   const recent = tick?.status === "Recent";
   const pct = recent ? tick.pct : row.pct;
   const price = <span title={recent ? quoteTime(tick) + " IST" : "Saved scan price"}>
-    {recent && "● "}{money(recent ? tick.price : row.price)}
+    {recent && "● "}<TickPrice value={recent ? tick.price : row.price}/>
   </span>;
   if (!detail) return price;
   return <>
@@ -303,7 +305,7 @@ function SwingCard({ row, budget }: { row: Row; budget: Budget }) {
                 ? `${money(p.pullbackLow)}–${money(p.pullbackHigh)}`
                 : "—"}
               {p.targetMovePct != null && p.expectedMovePct != null
-                ? ` · Target +${p.targetMovePct}% vs ~${p.expectedMovePct}% ${p.maxDays}d ATR range`
+                ? ` · Target +${p.targetMovePct}% · Limited by ${p.targetBasis || "historical range"}`
                 : ""}
             </div>
           )}
@@ -808,7 +810,7 @@ export default function SwingPlans() {
             <div className={css.cap}>
               <strong>
                 <CalendarDays size={17} />
-                {report.label} · Stop -{report.stopAtrMult}× ATR · Target 2R ·
+                {report.label} · Stop -{report.stopAtrMult}× ATR · Experimental target · ≥1.25 net R ·
                 Long-only CNC
               </strong>
               <span>
@@ -891,7 +893,9 @@ export default function SwingPlans() {
               <SwingCard row={selected} budget={budget} />
             </div>
           ) : (
-            topPick && <SwingCard row={topPick} budget={budget} />
+            topPick?.plan ? <SwingCard row={topPick} budget={budget} /> :
+            <p className={css.note}>{report.enrichment.running ? "Checking daily history…" :
+              "No qualifying swing setup. Review exclusions below or stay in paper cash."}</p>
           )}
 
           <section className={"panel " + css.table}>

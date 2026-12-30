@@ -11,49 +11,26 @@ type Session = {
   times: number[];
   values: number[];
 };
-const keys = new Map<string, string>([
-  ["NIFTY", "NSE_INDEX|Nifty 50"],
-  ["BANKNIFTY", "NSE_INDEX|Nifty Bank"],
-  ["SENSEX", "BSE_INDEX|SENSEX"],
-  ["INDIAVIX", "NSE_INDEX|India VIX"],
-]);
+import { instrument, chartUrl, loadMarket } from "../lib/marketCache";
 const cache = new Map<string, { at: number; data: Promise<Session> }>();
 const waiting: Array<() => void> = [];
 let active = 0;
 const ist = (ms: number) => new Date(ms + 19800000).toISOString();
 const minute = (time: string) =>
   Number(time.slice(11, 13)) * 60 + Number(time.slice(14, 16));
-function timeout(ms: number) {
-  if (typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
-  const controller = new AbortController();
-  setTimeout(() => controller.abort(), ms);
-  return controller.signal;
-}
 async function read(symbol: string): Promise<Session> {
   if (active >= 3) await new Promise<void>((resolve) => waiting.push(resolve));
   active++;
   try {
     const s = encodeURIComponent(symbol);
-    let key = keys.get(symbol);
-    if (!key) {
-      const res = await fetch("/api/upstox/quote?symbol=" + s, {
-        signal: timeout(14000),
-      });
-      if (!res.ok) throw Error();
-      const q = await res.json();
-      if (q.symbol !== symbol || !q.instrumentKey) throw Error();
-      key = String(q.instrumentKey);
-      keys.set(symbol, key);
-    }
-    const res = await fetch(
-      "/api/equity?part=chart&symbol=" +
-        s +
-        "&range=1D&key=" +
-        encodeURIComponent(key),
-      { cache: "no-store", signal: timeout(27000) },
-    );
-    if (!res.ok) throw Error();
-    const rows: Bar[] = await res.json();
+    const key =
+      instrument(symbol) ??
+      (
+        await loadMarket<{ instrumentKey: string }>(
+          "/api/upstox/quote?symbol=" + s,
+        )
+      ).instrumentKey;
+    const rows = await loadMarket<Bar[]>(chartUrl(symbol, key, "1D"));
     const day = rows.at(-1)?.time.slice(0, 10);
     if (!day || day > ist(Date.now()).slice(0, 10)) throw Error();
     const candles = rows.filter(
@@ -118,7 +95,10 @@ export default function IntradaySpark({
         pending = false;
         const t = minute(ist(Date.now()));
         if (!disposed && visible)
-          timer = setTimeout(update, failed ? 30000 : t >= 555 && t < 932 ? 30000 : 120000);
+          timer = setTimeout(
+            update,
+            failed ? 30000 : t >= 555 && t < 932 ? 30000 : 120000,
+          );
       }
     }
     const obs = new IntersectionObserver(
@@ -174,7 +154,6 @@ export default function IntradaySpark({
         : data
           ? "Awaiting trades"
           : "Loading…";
-  const old = ready && data.day !== ist(Date.now()).slice(0, 10);
   return (
     <span
       ref={host}
@@ -185,21 +164,16 @@ export default function IntradaySpark({
       data-session={ready ? data.day : undefined}
     >
       {ready ? (
-        <>
-          <Spark
-            values={values}
-            times={times}
-            positive={quote ? quote.pct >= 0 : values.at(-1)! >= values[0]}
-            fill={fill}
-          />
-          {old && (
-            <span className="session-date">
-              {data.day.slice(5).split("-").reverse().join("/")}
-            </span>
-          )}
-        </>
+        <Spark
+          values={values}
+          times={times}
+          positive={quote ? quote.pct >= 0 : values.at(-1)! >= values[0]}
+          fill={fill}
+        />
       ) : (
-        <span>{label}</span>
+        <span className={label === "Loading…" ? "skel mini-skel" : undefined}>
+          {label}
+        </span>
       )}
     </span>
   );

@@ -7,8 +7,11 @@ restarts never lose positions or duplicate virtual trades.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import json
+import math
+import logging
+from . import notifications
 import os
 from pathlib import Path
 import threading
@@ -61,24 +64,28 @@ def _default_state() -> dict[str, Any]:
 
 
 def load_state() -> dict[str, Any]:
-    try:
-        if STATE_PATH.exists():
-            data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and "openPositions" in data:
-                return data
-    except Exception:
-        pass
-    return _default_state()
+    if not STATE_PATH.exists():
+        return _default_state()
+    data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("openPositions"), list):
+        raise ValueError("Invalid paper ledger. Restore a verified backup.")
+    return data
 
 
 def save_state(state: dict[str, Any]) -> None:
-    try:
-        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        tmp = STATE_PATH.with_suffix(".tmp")
-        tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, STATE_PATH)
-    except Exception:
-        pass
+    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    os.replace(tmp, STATE_PATH)
+
+
+def fresh(q, now):
+    if not q:
+        return False
+    price, trade = q.get("price"), q.get("trade")
+    return bool(isinstance(price, (int, float)) and math.isfinite(price) and price > 0
+                and isinstance(trade, (int, float)) and 0 <= now.timestamp() - trade <= 60
+                and market_check.freshness(trade, now) == "Recent")
 
 
 def _log(state: dict[str, Any], message: str) -> None:
@@ -87,10 +94,39 @@ def _log(state: dict[str, Any], message: str) -> None:
     state["activityLog"] = state["activityLog"][-80:]
 
 
-def _latest_nifty_regime() -> tuple[bool | None, str]:
+def previous_session(now):
+    d = now.date()-timedelta(days=1)
+    while market_check.deadline((d-timedelta(days=1)).isoformat()).date()!=d:
+        d -= timedelta(days=1)
+    return d.isoformat()
+
+
+def refresh_index(now):
+    """Refresh only completed NIFTY candles. Never block existing position exits."""
+    try:
+        expected=previous_session(now)
+        history,_,_=ql._load_index_context()
+        if expected in history:
+            return
+        raw=upstox.history_for(upstox.env_token(),"NIFTY50",unit="days",interval=1,months=12)
+        bars=[b for b in sp._sanitize_bars(raw["bars"]) if b["time"][:10]<=expected]
+        if len(bars)<51 or bars[-1]["time"][:10]!=expected:
+            return
+        folder=ql.INDEX_ROOT/now.date().isoformat()
+        folder.mkdir(parents=True,exist_ok=True)
+        tmp=folder/"NIFTY50.tmp"
+        tmp.write_text(json.dumps(bars),encoding="utf8")
+        os.replace(tmp,folder/"NIFTY50.json")
+    except Exception as exc:
+        logging.warning("NIFTY history refresh unavailable (%s)",type(exc).__name__)
+
+
+def _latest_nifty_regime(now) -> tuple[bool | None, str]:
     nifty_bull, _, sectors = ql._load_index_context()
     if nifty_bull:
-        latest_day = max(nifty_bull)
+        latest_day = previous_session(now)
+        if latest_day not in nifty_bull:
+            return None, f"Waiting for NIFTY 50 close on {latest_day}"
         is_bull = bool(nifty_bull[latest_day])
         n_row = next((s for s in sectors if s["index"] == "NIFTY50"), None)
         extra = f" ({n_row['close']})" if n_row else ""
@@ -135,26 +171,54 @@ def evaluate_step(
         if not state.get("enabled", True):
             return state
 
-        nifty_ok, nifty_msg = _latest_nifty_regime()
-        state["niftyStatus"] = nifty_msg
+        previous = list(state["activityLog"])
+        nifty_ok, nifty_msg = None, state.get("niftyStatus", "Awaiting session")
+        if allow_entries and in_session and state.get("lastEntryDay") != today_str:
+            nifty_ok, nifty_msg = _latest_nifty_regime(now)
+            state["niftyStatus"] = nifty_msg
         state["lastCheckAt"] = now.isoformat()
 
         # Use supplied quotes (tests) or verified Upstox board snapshot
         if quote_map is None:
-            try:
-                rows = market_check.board.read().get("rows", []) if upstox.env_token() else []
-            except Exception:
-                rows = []
-            quote_map = {r["symbol"]: r for r in rows if r.get("price")}
+            snapshot = market_check.board.read() if in_session and upstox.env_token() else {}
+            quote_map = {} if snapshot.get("error") else {r["symbol"]: r for r in snapshot.get("rows", [])}
+            if not quote_map:
+                allow_entries = False
+            if in_session and state["openPositions"]:
+                from .upstox_ticks import prices
+                feed = prices.read()
+                for pos in state["openPositions"]:
+                    sym = pos["symbol"]
+                    tick = feed["ticks"].get(sym)
+                    old = quote_map.get(sym, {})
+                    if tick and tick[1]/1000 > (old.get("trade") or 0):
+                        current = old if fresh(old, now) else {}
+                        quote_map[sym] = dict(current, price=tick[0], trade=tick[1]/1000)
+
+        quote_map = {sym:q for sym,q in quote_map.items() if in_session and fresh(q, now)}
+        if quote_map:
+            state["lastMarketEvaluation"] = now.isoformat()
+        state["evaluationStatus"] = ("Outside session" if not in_session else
+                                     "Evaluated" if quote_map else "Waiting for fresh quotes")
+        state["skippedSymbols"] = []
 
         # 1. Mark-to-market & exit open virtual positions (stop strictly BEFORE target!)
         still_open = []
         exited_today: set[str] = set()
         for pos in state["openPositions"]:
             q = quote_map.get(pos["symbol"])
-            px = float(q["price"]) if q and q.get("price") else pos["lastPrice"]
-            lo = float(q["low"]) if (q and q.get("low") and in_session) else px
-            hi = float(q["high"]) if (q and q.get("high") and in_session) else px
+            if not q or q["trade"] <= pos.get("lastTrade", 0):
+                if in_session and not q:
+                    state["skippedSymbols"].append(pos["symbol"])
+                still_open.append(pos)
+                continue
+            px = float(q["price"])
+            pos["lastTrade"] = q["trade"]
+            # The day's extremes may predate today's entry. Only observed
+            # post-entry prices qualify on that day.
+            overnight = pos["entryDate"] < today_str
+            lo = min(px, float(q.get("low") or px)) if overnight else px
+            hi = max(px, float(q.get("high") or px)) if overnight else px
             pos["lastPrice"] = round(px, 2)
             held = _trading_days_held(pos["entryDate"], now.date())
             pos["daysHeld"] = held
@@ -179,6 +243,7 @@ def evaluate_step(
                 closed = {
                     **pos,
                     "exitDate": today_str,
+                    "exitAt": now.isoformat(),
                     "exit": round(exit_px, 2),
                     "reason": reason,
                     "fees": rt_fees,
@@ -207,6 +272,16 @@ def evaluate_step(
                 _log(state, f"SKIP new entries — NIFTY 50 below EMA50 ({nifty_msg}). Staying in cash.")
             elif nifty_ok is True:
                 _, files = ql._latest_cache_dir()
+                # A handful of opened stock pages must not define the auto universe.
+                liquid=[sym for sym,q in quote_map.items() if q.get("series")=="EQ"
+                        and (q.get("volume") or 0)*(q.get("average") or q.get("price") or 0)>=30000000]
+                if len(liquid)>=50 and upstox.env_token():
+                    ready=sp.enricher.ensure_started(upstox.env_token(),today_str,liquid)
+                    if ready["enriched"]<len(liquid)*.8:
+                        state["evaluationStatus"]="Waiting for broad stock history coverage"
+                        files=[]
+                expected = previous_session(now)
+                usable_history = 0
                 open_syms = {p["symbol"] for p in state["openPositions"]} | exited_today
                 candidates = []
                 for path in files:
@@ -216,7 +291,10 @@ def evaluate_step(
                     q = quote_map.get(sym)
                     if not q or q.get("series") != "EQ" or not q.get("price"):
                         continue
-                    bars = ql._load_bars_file(path)
+                    bars = [b for b in ql._load_bars_file(path) if b["time"][:10]<=expected]
+                    if not bars or bars[-1]["time"][:10]!=expected:
+                        continue
+                    usable_history += 1
                     if len(bars) < 70 or ql._has_large_jump(bars, start=max(0, len(bars) - 65)):
                         continue
                     closes = [b["close"] for b in bars]
@@ -248,7 +326,8 @@ def evaluate_step(
                         max(0.0, state["startingCapital"] * (ALLOC_PCT / 100.0) - fixed_est)
                         // max(0.01, entry_px * 1.0012)
                     )
-                    qty = min(max_risk_qty, max_alloc_qty)
+                    lot = int(quote_map[sym].get("lot") or 1)
+                    qty = min(max_risk_qty, max_alloc_qty)//lot*lot
                     if qty <= 0:
                         continue
                     buy_fee = sp.estimate_cnc_leg(qty * entry_px, is_sell=False)["withBrokerage"]
@@ -260,6 +339,9 @@ def evaluate_step(
                     pos = {
                         "symbol": sym,
                         "entryDate": today_str,
+                        "entryAt": now.isoformat(),
+                        "version": "momentum-baseline",
+                        "lastTrade": now.timestamp(),
                         "entry": round(entry_px, 2),
                         "lastPrice": round(raw_px, 2),
                         "stop": round(entry_px - stop_dist, 2),
@@ -276,8 +358,11 @@ def evaluate_step(
                         state,
                         f"BUY (paper) {sym} ×{qty} @ ₹{entry_px:.2f} · stop ₹{pos['stop']:.2f} · target ₹{pos['target']:.2f} (score {sc})",
                     )
-                state["lastEntryDay"] = today_str
-                if entered == 0:
+                if usable_history:
+                    state["lastEntryDay"] = today_str
+                else:
+                    state["evaluationStatus"]="Waiting for completed stock histories"
+                if entered == 0 and usable_history:
                     _log(state, "NIFTY > EMA50, no eligible new momentum entries met sizing/cash limits.")
 
         # 3. Recompute total virtual equity & drawdown
@@ -292,13 +377,22 @@ def evaluate_step(
         state["netReturnPct"] = round(
             100.0 * (equity / state["startingCapital"] - 1.0), 2
         )
+        if in_session and mins>=915 and state.get("lastMarketEvaluation","").startswith(today_str):
+            state["sessionMark"] = dict(asof=now.isoformat(),equity=equity,cash=state["cash"],
+                unpriced=list(state["skippedSymbols"]),prices={p["symbol"]:p["lastPrice"] for p in state["openPositions"]})
+        events = notifications.events(state, previous, now,
+            state.get("lastMarketEvaluation", "").startswith(today_str))
         save_state(state)
+        for message in events:
+            notifications.notify(message)
         return state
 
 
 class AutoPaperTrader:
     def __init__(self):
         self._stop = threading.Event()
+        self.last_error = None
+        self.last_success = None
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
@@ -314,14 +408,34 @@ class AutoPaperTrader:
         self._stop.set()
 
     def _loop(self) -> None:
-        # Polite loop: evaluate every 60s during market hours, every 10m off-hours
+        offline = False
+        refresh_after = 0
         while not self._stop.is_set():
+            now = datetime.now(IST)
             try:
                 if upstox.env_token():
-                    evaluate_step()
-            except Exception:
-                pass
-            wait_s = 60 if market_check.market_hours() else 600
+                    if market_check.market_hours(now) and time.monotonic()>=refresh_after:
+                        refresh_after=time.monotonic()+600
+                        threading.Thread(target=refresh_index,args=(now,),daemon=True).start()
+                    state = evaluate_step(now)
+                    self.last_success = now.isoformat()
+                    self.last_error = None
+                    if notifications.enabled() and market_check.market_hours(now):
+                        from .upstox_ticks import prices
+                        status = prices.read()["state"]
+                        if status in ("Reconnecting", "Delayed", "Unconfigured") and not offline:
+                            notifications.notify("Market feed interrupted · " + status)
+                            offline = True
+                        elif status == "Streaming" and offline:
+                            notifications.notify("Market feed restored")
+                            offline = False
+            except Exception as exc:
+                self.last_error = type(exc).__name__
+                logging.error("Paper evaluation failed (%s)", self.last_error)
+            mins = now.hour * 60 + now.minute
+            wait_s = 10 if market_check.market_hours(now) else (20 if 545 <= mins <= 935 else 300)
+            if 930 <= mins <= 935 and notifications.enabled():
+                wait_s = 60
             self._stop.wait(wait_s)
 
 

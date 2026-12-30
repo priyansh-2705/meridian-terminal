@@ -4,6 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/start.mjs",
+    "production": "node scripts/start.mjs --build --production",
+    "phone:stop": "powershell.exe -NoProfile -File scripts/stop-phone.ps1",
+    "phone:restart": "npm.cmd run phone:stop && node scripts/start.mjs --production --tailscale --meridian-ports",
+    "phone:production": "node scripts/start.mjs --build --production --tailscale --meridian-ports",
     "phone": "node scripts/start.mjs --tailscale",
     "groww": "node scripts/start.mjs --groww",
     "groww:token": "node scripts/start.mjs --groww --token",

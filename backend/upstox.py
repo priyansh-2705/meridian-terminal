@@ -38,6 +38,7 @@ PATHS = {
     "funds": "/user/get-funds-and-margin",
 }
 KNOWN_KEYS = {
+    "NIFTY50": "NSE_INDEX|Nifty 50",
     "RELIANCE": "NSE_EQ|INE002A01018",
     "AMBUJACEM": "NSE_EQ|INE079A01024",
     "HDFCBANK": "NSE_EQ|INE040A01034",
@@ -223,6 +224,9 @@ def quote_for(token: str, symbol: str) -> dict:
         "status": freshness(ts),
         "retrieved": stamp(),
         "close": previous_close(row),
+        "average": positive(row.get("average_price")),
+        "ceiling": positive(row.get("upper_circuit_limit")),
+        "floor": positive(row.get("lower_circuit_limit")),
         **{k: positive(ohlc.get(k)) for k in ("open", "high", "low")},
     }
 

@@ -18,8 +18,19 @@ export function usePriceFeed(enabled: boolean) {
     }
     let active = true,
       controller: AbortController | null = null;
+    let pushed = false;
+    function receive(evt: Event) {
+      const data = (evt as CustomEvent<Feed | null>).detail;
+      pushed = !!data;
+      controller?.abort();
+      controller = null;
+      setFeed(data ? { ...data, checked: Date.now() } : empty);
+      if (!data) void update();
+    }
+    window.addEventListener("meridian-prices", receive);
+    window.dispatchEvent(new Event("meridian-resume"));
     async function update() {
-      if (document.hidden || controller) return;
+      if (pushed || document.hidden || controller) return;
       const request = new AbortController();
       controller = request;
       const timeout = setTimeout(() => request.abort(), 3800);
@@ -42,6 +53,7 @@ export function usePriceFeed(enabled: boolean) {
       }
     }
     function visibility() {
+      pushed = false;
       controller?.abort();
       controller = null;
       setFeed(empty);
@@ -52,6 +64,7 @@ export function usePriceFeed(enabled: boolean) {
     document.addEventListener("visibilitychange", visibility);
     return () => {
       active = false;
+      window.removeEventListener("meridian-prices", receive);
       controller?.abort();
       clearInterval(id);
       document.removeEventListener("visibilitychange", visibility);
@@ -109,12 +122,20 @@ export function dashboard(s: Snapshot, feed: Feed): Snapshot {
 }
 
 const tradeClock = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Kolkata", hour12: false,
-  hour: "2-digit", minute: "2-digit", second: "2-digit",
+  timeZone: "Asia/Kolkata",
+  hour12: false,
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
 });
 const datedTrade = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Kolkata", day: "numeric", month: "short",
-  hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+  timeZone: "Asia/Kolkata",
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
 });
 
 export function quoteTime(tick: ReturnType<typeof latest>) {
@@ -154,9 +175,7 @@ export function FeedLine() {
       </strong>
       <span>
         {stream
-          ? "Last check " +
-            stamp +
-            " IST · ● Live quotes"
+          ? "Last check " + stamp + " IST · ● Live quotes"
           : closed
             ? "Last available prices"
             : "Waiting for the Upstox stream. Verify trade times before comparing."}

@@ -62,7 +62,8 @@ class QuantRequest(BaseModel):
     risk: float = Field(default=1.0, gt=0, le=5)
     allocation: float = Field(default=15.0, gt=0, le=100)
     slippageBps: int = Field(default=10, ge=0, le=200)
-    maxStocks: int = Field(default=2000, ge=20, le=4000)
+    maxStocks: int = Field(default=4000, ge=20, le=4000)
+    adaptive: bool = True
     niftyFilter: bool = False
     minNetRR: float = Field(default=0.0, ge=0.0, le=5.0)
     minRvol: float = Field(default=0.0, ge=0.0, le=10.0)
@@ -129,7 +130,7 @@ def _load_index_context() -> tuple[dict[str, bool], dict[str, float], list[dict]
     )
     if not dirs:
         return nifty_bull, nifty_ret20, sectors
-    latest_dir = dirs[0]
+    latest_dir = next((d for d in dirs if (d/"NIFTY50.json").is_file()),dirs[0])
     nifty_file = latest_dir / "NIFTY50.json"
     nifty_last_ret20 = None
     if nifty_file.exists():
@@ -144,14 +145,18 @@ def _load_index_context() -> tuple[dict[str, bool], dict[str, float], list[dict]
                 nifty_ret20[d] = 100.0 * (nc[i] / nc[i - 20] - 1.0)
         if len(nc) >= 21 and nc[-21] > 0:
             nifty_last_ret20 = round(100.0 * (nc[-1] / nc[-21] - 1.0), 2)
-    for f in sorted(latest_dir.glob("*.json")):
+    index_files={}
+    for d in dirs[:3]:
+        for path in d.glob("*.json"):
+            index_files.setdefault(path.stem,path)
+    for f in sorted(index_files.values()):
         sb = _load_bars_file(f)
         if len(sb) < 55:
             continue
         sc = [b["close"] for b in sb]
         ema50 = sp._ema_series(sc, 50)[-1]
         r20 = round(100.0 * (sc[-1] / sc[-21] - 1.0), 2) if len(sc) >= 21 and sc[-21] > 0 else None
-        rs = round(r20 - nifty_last_ret20, 2) if (r20 is not None and nifty_last_ret20 is not None and f.stem != "NIFTY50") else None
+        rs = round(r20 - nifty_last_ret20, 2) if (r20 is not None and nifty_last_ret20 is not None and f.stem != "NIFTY50" and str(sb[-1]["time"])[:10] in nifty_ret20 and str(sb[-1]["time"])[:10] == max(nifty_ret20)) else None
         sectors.append(
             dict(
                 index=f.stem,
@@ -416,13 +421,15 @@ def _simulate_symbol_trades(
 
             # Optional causal filters (evaluated strictly on prev_idx — zero look-ahead!)
             sig_date = str(bars[prev_idx]["time"])[:10]
-            if req.niftyFilter and nifty_bull and nifty_bull.get(sig_date) is False:
+            if req.niftyFilter and not (nifty_bull or {}).get(sig_date):
                 continue
             if req.minRvol > 0 and prev_idx >= 21:
                 avg_v = sum(vols[prev_idx - 20 : prev_idx]) / 20.0
                 if avg_v <= 0 or (vols[prev_idx] / avg_v) < req.minRvol:
                     continue
-            if req.outperformNifty and nifty_ret20 and sig_date in nifty_ret20 and prev_idx >= 20:
+            if req.outperformNifty and (not nifty_ret20 or sig_date not in nifty_ret20 or prev_idx<20):
+                continue
+            if req.outperformNifty:
                 if closes[prev_idx - 20] <= 0:
                     continue
                 s_ret20 = 100.0 * (closes[prev_idx] / closes[prev_idx - 20] - 1.0)
@@ -433,12 +440,6 @@ def _simulate_symbol_trades(
             stop_dist = atr_val * eff_stop_mult
             if stop_dist <= 0 or entry_px <= stop_dist:
                 continue
-            if target_override is not None and target_override > entry_px * 1.02:
-                # Mean-reversion target: nearer of EMA20 reversion or +1.8R
-                target_px = min(target_override, entry_px + 1.8 * stop_dist)
-            else:
-                target_px = entry_px + 2.0 * stop_dist
-
             fixed_est = 65.0
             usable_risk = max(0.0, req.capital * (req.risk / 100.0) - fixed_est)
             max_risk_qty = int(usable_risk // max(0.01, stop_dist + entry_px * 0.0022))
@@ -449,13 +450,19 @@ def _simulate_symbol_trades(
             qty = min(max_risk_qty, max_alloc_qty)
             if qty <= 0:
                 continue
-            if req.minNetRR > 0:
-                est_win_fee = sp.estimate_cnc_charges(entry_px, target_px, qty)["withBrokerage"]
-                est_loss_fee = sp.estimate_cnc_charges(entry_px, entry_px - stop_dist, qty)["withBrokerage"]
-                net_win = qty * (target_px - entry_px) - est_win_fee
-                net_loss = qty * (stop_dist + entry_px * slip) + est_loss_fee
-                if net_loss <= 0 or net_win <= 0 or (net_win / net_loss) < req.minNetRR:
+            if req.adaptive:
+                target_px = sp.swing_exit(bars[:i],entry_px,stop_dist,req.maxDays,atr_val,qty,slip,
+                                          rr=max(sp.room.SWING_RR,req.minNetRR),ceiling=target_override)
+            else:
+                # Original benchmark for controlled research comparisons only.
+                target_px = (min(target_override,entry_px+1.8*stop_dist)
+                             if target_override and target_override>entry_px*1.02 else entry_px+2*stop_dist)
+                win = qty*(target_px-entry_px)-sp.estimate_cnc_charges(entry_px,target_px,qty)["withBrokerage"]
+                loss = qty*(stop_dist+entry_px*slip)+sp.estimate_cnc_charges(entry_px,entry_px-stop_dist,qty)["withBrokerage"]
+                if req.minNetRR and win<req.minNetRR*loss:
                     continue
+            if target_px is None:
+                continue
             if qty > 0:
                 buy_fee = sp.estimate_cnc_leg(qty * entry_px, is_sell=False)[
                     "withBrokerage"
@@ -758,10 +765,13 @@ def simulate_portfolio(trades: list[dict], req: QuantRequest) -> dict:
 def run_calibration(req: QuantRequest) -> dict:
     cache_date, files = _latest_cache_dir()
     if not files:
-        raise HTTPException(
-            503,
-            "No cached Upstox V3 daily history files found yet. Open Swing plans first to enrich the universe.",
-        )
+        raise HTTPException(503,"Open Swing plans to load daily histories.")
+    # Only historical research may use a broader completed cache during warm-up.
+    prior=sorted((d for d in sp.CACHE_ROOT.iterdir() if d.is_dir() and d.name<cache_date),reverse=True)
+    if prior:
+        older=sorted(prior[0].glob("*.json"))
+        if len(files)<.8*len(older):
+            cache_date,files=prior[0].name,older
     latest_mtime = max((f.stat().st_mtime_ns for f in files), default=0)
     nifty_bull, nifty_ret20, sectors = _load_index_context()
     key = (
@@ -777,7 +787,7 @@ def run_calibration(req: QuantRequest) -> dict:
         req.allocation,
         req.slippageBps,
         req.maxStocks,
-        req.niftyFilter,
+        req.niftyFilter, req.adaptive, tuple(sorted(nifty_bull.items())), tuple(sorted(nifty_ret20.items())),
         req.minNetRR,
         req.minRvol,
         req.outperformNifty,
@@ -862,7 +872,9 @@ def run_calibration(req: QuantRequest) -> dict:
             "Corporate actions: stocks with any >22% single-day price jump are excluded rather than adjusted.",
             "Entry-day and later ambiguous daily bars check stop-loss strictly before target (conservative).",
             "Shared-cash portfolio replay ranks competing same-day signals by causal setup score and enforces real available cash.",
-            "Includes exact Indian delivery (CNC) STT, stamp duty, NSE txn, SEBI, GST, sell-side DP ₹23.60, discount brokerage, and configured slippage.",
+            "Portfolio drawdown uses entry values for open trades. It misses interim price swings.",
+            "The original and adaptive rules share historical samples. Test on unseen sessions before drawing conclusions.",
+            "Estimated Indian delivery (CNC) STT, stamp duty, NSE txn, SEBI, GST, sell-side DP ₹23.60, discount brokerage, and configured slippage.",
             "Per-trade Sharpe proxy is not annualized portfolio Sharpe.",
         ],
     )
@@ -885,11 +897,6 @@ def scan_recovery_candidates(req: QuantRequest) -> dict:
     min_d, max_d, label, stop_mult, _ = sp.bracket_params(cfg)
     eff_stop = min(stop_mult, 1.8)
     nifty_bull, nifty_ret20, sectors = _load_index_context()
-    latest_nifty_ret = None
-    if sectors:
-        n_row = next((s for s in sectors if s["index"] == "NIFTY50"), None)
-        if n_row:
-            latest_nifty_ret = n_row["ret20Pct"]
     candidates: list[dict] = []
     checked = skipped_jump = 0
 
@@ -917,12 +924,8 @@ def scan_recovery_candidates(req: QuantRequest) -> dict:
         price = closes[i]
         stop_dist = atr * eff_stop
         stop_px = round(max(0.05, price - stop_dist), 2)
-        target_px = round(
-            min(meta["ema20"], price + 1.8 * stop_dist)
-            if meta["ema20"] > price * 1.02
-            else price + 1.8 * stop_dist,
-            2,
-        )
+        if req.niftyFilter and not nifty_bull.get(str(bars[-1]["time"])[:10]):
+            continue
         slip_rs = price * (req.slippageBps / 10000.0)
         fixed_est = 65.0
         usable_risk = max(0.0, req.capital * (req.risk / 100.0) - fixed_est)
@@ -934,9 +937,13 @@ def scan_recovery_candidates(req: QuantRequest) -> dict:
         qty = min(qty_risk, qty_alloc)
         if qty <= 0:
             continue
+        target_px=sp.swing_exit(bars,price,stop_dist,max_d,atr,qty,req.slippageBps/10000,
+                                rr=max(req.minNetRR,sp.room.SWING_RR),ceiling=meta["ema20"])
+        if target_px is None:
+            continue
         fees_tgt = sp.estimate_cnc_charges(price, target_px, qty)["withBrokerage"]
         fees_stp = sp.estimate_cnc_charges(price, stop_px, qty)["withBrokerage"]
-        net_gain = round(qty * (target_px - price) - fees_tgt, 2)
+        net_gain = round(qty * (target_px*(1-req.slippageBps/10000) - price) - fees_tgt, 2)
         est_loss = round(qty * (price - stop_px + slip_rs) + fees_stp, 2)
         net_rr = round(net_gain / est_loss, 2) if est_loss > 0 and net_gain > 0 else 0.0
         if req.minNetRR > 0 and net_rr < req.minNetRR:
@@ -944,8 +951,9 @@ def scan_recovery_candidates(req: QuantRequest) -> dict:
         if req.minRvol > 0 and meta["rvol20"] < req.minRvol:
             continue
         s_ret20 = round(100.0 * (price / closes[-21] - 1.0), 2) if len(closes) >= 21 and closes[-21] > 0 else None
-        rs20 = round(s_ret20 - latest_nifty_ret, 2) if (s_ret20 is not None and latest_nifty_ret is not None) else None
-        if req.outperformNifty and rs20 is not None and rs20 <= 0:
+        benchmark = nifty_ret20.get(str(bars[-1]["time"])[:10])
+        rs20 = round(s_ret20-benchmark,2) if s_ret20 is not None and benchmark is not None else None
+        if req.outperformNifty and (rs20 is None or rs20 <= 0):
             continue
         warnings = []
         if meta["aboveEma200"] is False:
@@ -1013,10 +1021,11 @@ def scan_recovery_candidates(req: QuantRequest) -> dict:
 def run_experiments(req: QuantRequest) -> dict:
     """Controlled side-by-side filter ablation across the exact same cached universe."""
     base = req.model_copy(
-        update=dict(niftyFilter=False, minNetRR=0.0, minRvol=0.0, outperformNifty=False)
+        update=dict(adaptive=True,niftyFilter=False, minNetRR=0.0, minRvol=0.0, outperformNifty=False)
     )
     variants = [
-        ("Baseline (current rules)", base),
+        ("Original targets",base.model_copy(update=dict(adaptive=False))),
+        ("Adaptive targets",base),
         ("+ NIFTY 50 > EMA50", base.model_copy(update=dict(niftyFilter=True))),
         ("+ Min 1.5 Net R:R", base.model_copy(update=dict(minNetRR=1.5))),
         ("+ Min RVOL ≥ 1.2×", base.model_copy(update=dict(minRvol=1.2))),

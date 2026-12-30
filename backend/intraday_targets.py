@@ -206,6 +206,8 @@ def evaluate_empirical_targets(
     now: datetime,
 ) -> dict:
     """Compute real historical 5-min MFE/MAE, hit rates, path EV ₹, and 3 tiered targets."""
+    if (req.side=="buy" and not req.stop<req.entry<req.aggressiveTarget) or (req.side=="sell" and not req.stop>req.entry>req.aggressiveTarget):
+        raise HTTPException(422,"Stop and target must bracket entry in the chosen direction.")
     today_str = now.date().isoformat()
     # Group completed sessions only (never include today's incomplete session!)
     sessions: dict[str, list[dict]] = {}
@@ -232,16 +234,16 @@ def evaluate_empirical_targets(
     paths: list[tuple[float, list[dict]]] = []
 
     for day in sorted(sessions):
-        day_bars = sessions[day]
+        day_bars = sorted(sessions[day],key=lambda b:b["time"])
         anchor_bar = None
         after_bars = []
         for b in day_bars:
             bm = _minute_of_day(b["time"])
             if bm == anchor_min and anchor_bar is None:
                 anchor_bar = b
-            elif anchor_min < bm <= EXIT_MINS:
+            elif anchor_min < bm < EXIT_MINS:
                 after_bars.append(b)
-        if anchor_bar is None or len(after_bars) < 3:
+        if anchor_bar is None or len(after_bars) < 2 or [_minute_of_day(b["time"]) for b in after_bars] != list(range(anchor_min+5,EXIT_MINS,5)):
             continue
         base_px = anchor_bar["close"]
         if base_px <= 0:
@@ -270,18 +272,17 @@ def evaluate_empirical_targets(
     mae_p50 = round(_quantile(maes_sorted, 0.50), 2)
     mae_p75 = round(_quantile(maes_sorted, 0.75), 2)
 
-    # Derive data-driven Conservative (p50 MFE) & Realistic (p75 MFE) targets!
-    # Guarantee conservative >= 0.35% (covers MIS fees!) and conservative <= realistic <= aggressive
-    cons_pct = max(0.35, min(p50, agg_move_pct * 0.65))
-    real_pct = max(cons_pct + 0.10, min(p75, agg_move_pct))
+    # Never raise a historical quantile to make a trade look feasible.
     tiers_def = [
-        ("Conservative (p50 MFE)", "conservative", cons_pct),
-        ("Realistic (p75 MFE)", "realistic", real_pct),
-        ("Aggressive (2R plan)", "aggressive", agg_move_pct),
+        ("Median excursion (capped)", "conservative", min(p50,agg_move_pct)),
+        ("75th percentile (capped)", "realistic", min(p75,agg_move_pct)),
+        ("Plan target", "aggressive", agg_move_pct),
     ]
 
     tier_results = []
     for label, key, req_pct in tiers_def:
+        if req_pct<=0:
+            continue
         tgt_px = round(req.entry * (1.0 + direction * req_pct / 100.0), 2)
         raw_hits = sum(1 for m in mfes if m >= req_pct)
         tgt_first = stop_first = time_exit = 0
@@ -297,7 +298,7 @@ def evaluate_empirical_targets(
                 hit_tgt = (b["high"] >= p_tgt) if direction == 1 else (b["low"] <= p_tgt)
                 if hit_stop:  # strictly conservative: stop BEFORE target!
                     outcome = "stop"
-                    exit_rel_pct = -entry_move_stop_pct / 100.0
+                    exit_rel_pct = min(-entry_move_stop_pct/100, direction*(b["open"]/base_px-1))
                     break
                 if hit_tgt:
                     outcome = "target"
@@ -343,14 +344,10 @@ def evaluate_empirical_targets(
             )
         )
 
-    best_tier = max(tier_results, key=lambda x: x["expectedValueRs"])
+    if not tier_results:
+        raise HTTPException(422,"No positive target movement to evaluate.")
     agg_row = tier_results[-1]
-    if best_tier["expectedValueRs"] > 25:
-        verdict = f"Best historical tier: {best_tier['label']} (EV ₹{best_tier['expectedValueRs']:+.0f}/trade)."
-    elif best_tier["expectedValueRs"] >= -25:
-        verdict = f"Near breakeven historically (best EV ₹{best_tier['expectedValueRs']:+.0f}/trade after MIS fees)."
-    else:
-        verdict = f"Negative historical EV across all 3 tiers (best ₹{best_tier['expectedValueRs']:+.0f}/trade). Consider skipping."
+    verdict = f"Plan target first in {agg_row['targetFirstPct']}% of historical paths. Mean net result INR {agg_row['expectedValueRs']:+.2f}."
 
     return dict(
         symbol=req.symbol,

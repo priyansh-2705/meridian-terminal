@@ -25,7 +25,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import market_check, market_plans, upstox
+from . import market_check, market_plans, upstox, room
 from .market import IST
 from .nse import SYMBOL
 
@@ -94,7 +94,7 @@ def estimate_cnc_leg(value: float, is_sell: bool) -> dict:
     exchange = value * 0.0000297
     sebi = value * 0.000001
     dp = 23.60 if is_sell else 0.0  # ₹20 + 18% GST Upstox sell-side DP charge
-    brokerage = min(20.0, value * 0.025)
+    brokerage = 20.0
     gst_stat = (exchange + sebi) * 0.18
     gst_all = (brokerage + exchange + sebi) * 0.18
     return dict(
@@ -132,7 +132,7 @@ def _sanitize_bars(bars: list[dict]) -> list[dict]:
             v = float(b.get("volume", 0) or 0)
         except (KeyError, TypeError, ValueError):
             continue
-        if min(o, h, l, c) <= 0 or h < l or v < 0:
+        if not all(map(math.isfinite,(o,h,l,c,v))) or min(o,h,l,c)<=0 or h<l or v<0:
             continue
         if h < max(o, c) * 0.999 or l > min(o, c) * 1.001:
             continue
@@ -237,8 +237,6 @@ def compute_swing_metrics(
 ) -> dict | None:
     clean = _sanitize_bars(bars)
     completed = [b for b in clean if str(b["time"])[:10] < today_str]
-    if len(completed) < 30:
-        completed = clean[:-1] if len(clean) > 30 else clean
     if len(completed) < 30:
         return None
 
@@ -563,6 +561,54 @@ def score_swing_candidate(
     return score, conviction, evidence, warnings, plan
 
 
+def screened_candidate(price, metrics, cfg, stop_mult, quote, regime, bars):
+    """Only promote candidates after repricing both sides with completed history."""
+    tick = quote.get("tickPaise")
+    sc, conv, evidence, warnings, plan = score_swing_candidate(
+        price, metrics, cfg, stop_mult, tick, quote.get("lot"), regime)
+    def skip(reason):
+        return sc, "Low", evidence, warnings+[reason], None
+    if quote.get("series")!="EQ" or price<20 or abs(quote.get("pct") or 0)>=12 or quote.get("pct") is None:
+        return skip("Outside liquid EQ price or move limits")
+    if (quote.get("volume") or 0)*(quote.get("average") or price)<bracket_params(cfg)[4]:
+        return skip("Insufficient turnover")
+    if not plan or not tick or not quote.get("lot"):
+        return skip("Insufficient budget, liquidity or instrument details")
+    if metrics["jumpDate"]:
+        return skip("Possible corporate action in recent history")
+    if conv=="Low" or sc<60 or regime=="Risk-off" or price<metrics["ema20"]:
+        return skip("Weak trend, breadth or score")
+    prior = [b for b in _sanitize_bars(bars) if b["time"][:10]<=metrics["asof"]]
+    entry, stop, qty = plan["entry"], plan["stop"], plan["quantity"]
+    limit=room.swing_target(prior,entry,entry-stop,cfg.maxDays,metrics["atr14"],int(tick))
+    if not limit:
+        return skip("No room below resistance")
+    target, basis = limit
+    fees=estimate_cnc_charges(entry,target,qty)
+    gain=round(qty*(target-entry-target*cfg.slippageBps/10000)-fees["withBrokerage"],2)
+    loss=plan["loss"]
+    if loss>cfg.limit_paise(cfg.risk)/100 or gain<room.SWING_RR*loss:
+        return skip("Insufficient upside after costs (minimum 1.25 per unit risk)")
+    plan.update(target=target,targetBasis=basis,version=room.VERSION,gain=gain,
+                grossGain=round(qty*(target-entry),2),netRR=round(gain/loss,2),
+                breakevenWinRatePct=round(100*loss/(gain+loss),1),estCharges=fees,
+                targetMovePct=round(100*(target/entry-1),2),targetFeasible=True)
+    evidence.append("Target limited by "+basis.lower())
+    return round(.9*sc+5*min(2,gain/loss),2), conv, evidence, warnings, plan
+
+
+def swing_exit(bars, entry, distance, days, atr, qty, slip, tick=1, rr=room.SWING_RR, ceiling=None):
+    limit = room.swing_target(bars,entry,distance,days,atr,tick)
+    if not limit or qty<=0:
+        return None
+    target = limit[0]
+    if ceiling is not None:
+        target = min(target,room.inward(ceiling,tick))
+    win = qty*(target*(1-slip)-entry)-estimate_cnc_charges(entry,target,qty)["withBrokerage"]
+    loss = qty*(distance+entry*slip)+estimate_cnc_charges(entry,entry-distance,qty)["withBrokerage"]
+    return target if win>=rr*loss and win>0 else None
+
+
 def run_swing_backtest(
     bars: list[dict],
     cfg: SwingBudget,
@@ -669,7 +715,8 @@ def run_swing_backtest(
                 max_risk_qty = int(usable_risk // max(0.01, stop_dist + entry_px * 0.0022))
                 max_alloc_qty = int(max(0.0, cash * (cfg.allocation / 100.0) - fixed_est) // max(0.01, entry_px * 1.0012))
                 qty = min(max_risk_qty, max_alloc_qty)
-                if qty > 0:
+                target = swing_exit(clean[:i],entry_px,stop_dist,cfg.maxDays,atr_val,qty,slip)
+                if target is not None:
                     buy_fee = estimate_cnc_leg(qty * entry_px, is_sell=False)["withBrokerage"]
                     outlay = qty * entry_px + buy_fee
                     if outlay <= cash:
@@ -681,7 +728,7 @@ def run_swing_backtest(
                             entryIdx=i,
                             entry=entry_px,
                             stop=entry_px - stop_dist,
-                            target=entry_px + 2 * stop_dist,
+                            target=target,
                             qty=qty,
                             buyFee=buy_fee,
                         )
@@ -822,9 +869,7 @@ class HistoryEnricher:
                 except Exception:
                     pass
                 with self.lock:
-                    self.done = sum(
-                        1 for s in symbols if _read_cached_bars(s, day_key) is not None
-                    )
+                    self.done += int(_cache_file(sym,day_key).is_file())
                 time.sleep(0.28)
         finally:
             with self.lock:
@@ -857,6 +902,8 @@ def _staleness_reason(trade_ts, hist_asof: str | None, now: datetime) -> str | N
     traded_day = traded_dt.astimezone(IST).date()
     if (now.date() - traded_day).days > 7:
         return f"Stale quote ({traded_day.isoformat()})"
+    if market_check.market_hours(now) and market_check.freshness(trade_sec,now)!="Recent":
+        return "Stale intraday quote"
     if hist_asof:
         try:
             h_day = _date.fromisoformat(hist_asof[:10])
@@ -939,15 +986,7 @@ def build_swing_report(snapshot: dict, cfg: SwingBudget, now: datetime) -> dict:
                 item["reason"] = stale_msg
                 out_rows.append(item)
                 continue
-            sc, conv, ev, warn, plan = score_swing_candidate(
-                price,
-                metrics,
-                cfg,
-                stop_mult,
-                q.get("tickPaise"),
-                q.get("lot"),
-                regime,
-            )
+            sc, conv, ev, warn, plan = screened_candidate(price,metrics,cfg,stop_mult,q,regime,bars)
             item.update(
                 verified=True,
                 score=sc,
@@ -958,7 +997,7 @@ def build_swing_report(snapshot: dict, cfg: SwingBudget, now: datetime) -> dict:
                 plan=plan,
             )
             if plan is None:
-                item["reason"] = "Budget or liquidity below 1 share"
+                item["reason"] = warn[-1]
         else:
             base = 50.0 + 18.0 * max(-1.0, min(1.0, pct / 4.0))
             op = q.get("open")
@@ -1056,17 +1095,12 @@ def swing_analyze(cfg: SwingBudget):
     stale_msg = _staleness_reason(live_row.get("trade"), metrics["asof"], now)
     if stale_msg:
         raise HTTPException(422, f"{cfg.symbol}: {stale_msg}. Refresh quotes and history first.")
-    sc, conv, ev, warn, plan = score_swing_candidate(
-        live_row.get("price") or metrics["lastClose"],
-        metrics,
-        cfg,
-        stop_mult,
-        live_row.get("tickPaise"),
-        live_row.get("lot"),
-        breadth.get("regime", "Mixed"),
-    )
+    sc, conv, ev, warn, plan = screened_candidate(
+        live_row.get("price") or metrics["lastClose"],metrics,cfg,stop_mult,live_row,
+        breadth.get("regime","Mixed"),bars)
     return dict(
         symbol=cfg.symbol,
+        reason=None if plan else warn[-1],
         series=live_row.get("series", "EQ"),
         price=live_row.get("price") or metrics["lastClose"],
         pct=live_row.get("pct"),
